@@ -108,6 +108,61 @@ void main() {
       expect(parsed.modelName, equals('EfficientNet-Lite0-int8'));
     });
 
+    test('parseTfliteVisionResponse keeps valid runner-up labels', () {
+      final parsed = parseTfliteVisionResponse({
+        'label': 'tabby',
+        'confidence': 0.31,
+        'alternatives': [
+          {'label': ' tiger cat ', 'confidence': 0.22},
+          {'label': '', 'confidence': 0.1},
+          'invalide',
+          {'label': 'lynx', 'confidence': 'n/a'},
+        ],
+      });
+
+      expect(parsed, isNotNull);
+      expect(parsed!.alternatives, hasLength(2));
+      expect(parsed.alternatives.first.label, equals('tiger cat'));
+      expect(parsed.alternatives.first.confidence, equals(0.22));
+      expect(parsed.alternatives.last.confidence, equals(0.0));
+      expect(
+        parseTfliteVisionResponse({'label': 'x', 'alternatives': 3})!
+            .alternatives,
+        isEmpty,
+      );
+    });
+
+    test('classify maps runner-up labels and flags low confidence', () async {
+      final adapter = TfliteVisionAdapter(
+        modelPathResolver: () async => '/data/app/model.tflite',
+        labelsPathResolver: () async => '/data/app/imagenet_labels.txt',
+        fileExistsChecker: (_) => true,
+        client: _InMemoryTfliteVisionClient(
+          nextResult: const TfliteVisionClassification(
+            label: 'tabby',
+            confidence: 0.31,
+            latencyMs: 40,
+            modelName: 'EfficientNet-Lite0-int8',
+            alternatives: [(label: 'tiger cat', confidence: 0.22)],
+          ),
+        ),
+      );
+      await adapter.preload();
+
+      final result = await adapter.classify(
+        ImageBytes(bytes: Uint8List.fromList(const [0xFF, 0xD8])),
+      );
+      final label = result.valueOrNull!;
+
+      expect(label.isUncertain, isTrue);
+      expect(
+        label.alternatives,
+        equals(
+          const [ImageLabelCandidate(label: 'tiger cat', confidence: 0.22)],
+        ),
+      );
+    });
+
     test('preload is deduplicated & fails cleanly when model is absent',
         () async {
       final client = _InMemoryTfliteVisionClient();

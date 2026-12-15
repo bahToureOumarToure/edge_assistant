@@ -98,7 +98,7 @@ class CircuitBreakerLlmPort implements LlmPort {
     if (prompt.containsSensitiveData) {
       yield const Err(
         PrivacyViolationFailure(
-          message: 'Cloud circuit refuses sensitive prompts.',
+          message: 'Données personnelles : envoi au cloud refusé.',
         ),
       );
       return;

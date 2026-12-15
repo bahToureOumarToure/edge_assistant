@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ui/src/components/ea_bottom_nav.dart';
 import 'package:ui/src/components/ea_voice_orb.dart';
+import 'package:ui/src/state/ea_feedback.dart';
 import 'package:ui/src/state/ea_providers.dart';
 
 /// Category of an entry displayed in the assistant conversation feed.
@@ -132,7 +133,7 @@ class AssistantState {
   final Provenance activeProvenance;
 
   /// Optional transient status notice (e.g. benchmark finished).
-  final String? statusBanner;
+  final EaFeedback? statusBanner;
 
   /// Error message when local LLM preloading failed (e.g. missing GGUF file).
   final String? modelLoadError;
@@ -147,7 +148,7 @@ class AssistantState {
     bool? isBenchmarkRunning,
     bool? isWakeWordActive,
     Provenance? activeProvenance,
-    String? statusBanner,
+    EaFeedback? statusBanner,
     bool clearBanner = false,
     String? modelLoadError,
     bool clearModelLoadError = false,
@@ -463,7 +464,7 @@ class AssistantController extends Notifier<AssistantState> {
     if (intent != null &&
         intent.kind == IntentKind.command &&
         intent.command != null) {
-      await _executeDirectCommand(trimmed);
+      await _executeDirectCommand(trimmed, intent);
       _scheduleWakeWordResume();
       return;
     }
@@ -615,7 +616,7 @@ class AssistantController extends Notifier<AssistantState> {
   }
 
   /// Executes a fixed benchmark suite in test mode (US-A7).
-  Future<String?> runBenchmarkSeries() async {
+  Future<EaFeedback?> runBenchmarkSeries() async {
     if (state.isBenchmarkRunning) return null;
     _cancelWakeWordRestartTimer();
     await _stopWakeWord();
@@ -647,9 +648,7 @@ class AssistantController extends Notifier<AssistantState> {
           completedRun = value.run;
           await ref.read(pendingOutboxCountProvider.notifier).refresh();
           if (!ref.mounted) return null;
-          final msg =
-              'Série terminée : ${value.measurements.length} mesures '
-              'enregistrées.';
+          final msg = BenchmarkDoneFeedback(value.measurements.length);
           state = state.copyWith(
             isBenchmarkRunning: false,
             phase: _idlePhaseForConfig(),
@@ -675,8 +674,10 @@ class AssistantController extends Notifier<AssistantState> {
     }
   }
 
-  Future<void> _executeDirectCommand(String text) async {
-    final res = await ref.read(executeCommandProvider).execute(text);
+  Future<void> _executeDirectCommand(String text, Intent intent) async {
+    final res = await ref
+        .read(executeCommandProvider)
+        .executeIntent(intent, text: text);
     if (!ref.mounted) return;
 
     switch (res) {

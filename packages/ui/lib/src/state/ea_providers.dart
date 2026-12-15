@@ -181,6 +181,14 @@ final Provider<Future<DateTime?> Function()?> initialLastSyncAtProvider =
 final Provider<Future<void> Function(DateTime)?> lastSyncRecorderProvider =
     Provider<Future<void> Function(DateTime)?>((ref) => null);
 
+/// Optional publisher sending finished benchmark runs to the remote store.
+///
+/// Returns how many runs were published. The back-office shows benchmark
+/// measurements only once their run is published, so a manual sync calls
+/// it right after the measurements.
+final Provider<Future<int> Function()?> benchmarkRunPublisherProvider =
+    Provider<Future<int> Function()?>((ref) => null);
+
 /// Pure privacy policy rule provider.
 final Provider<PrivacyPolicy> privacyPolicyProvider = Provider<PrivacyPolicy>(
   (ref) => const PrivacyPolicy(),

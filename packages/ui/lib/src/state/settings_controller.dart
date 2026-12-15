@@ -8,6 +8,7 @@ import 'package:domain/domain.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ui/src/state/assistant_controller.dart';
+import 'package:ui/src/state/ea_feedback.dart';
 import 'package:ui/src/state/ea_providers.dart';
 
 /// Immutable UI feedback state for [SettingsController].
@@ -15,7 +16,7 @@ class SettingsState {
   /// Creates a [SettingsState].
   const new({
     this.isSyncing = false,
-    this.feedbackMessage,
+    this.feedback,
     this.exportedCsv,
     this.exportedFilePath,
   });
@@ -23,8 +24,8 @@ class SettingsState {
   /// Whether an outbox synchronization is currently running.
   final bool isSyncing;
 
-  /// Latest status message shown inside the settings sheet.
-  final String? feedbackMessage;
+  /// Latest status notice shown inside the settings sheet.
+  final EaFeedback? feedback;
 
   /// Latest CSV export string generated as fallback.
   final String? exportedCsv;
@@ -35,16 +36,14 @@ class SettingsState {
   /// Returns a copy with overridden fields.
   SettingsState copyWith({
     bool? isSyncing,
-    String? feedbackMessage,
+    EaFeedback? feedback,
     String? exportedCsv,
     String? exportedFilePath,
     bool clearFeedback = false,
   }) =>
       SettingsState(
         isSyncing: isSyncing ?? this.isSyncing,
-        feedbackMessage: clearFeedback
-            ? null
-            : (feedbackMessage ?? this.feedbackMessage),
+        feedback: clearFeedback ? null : (feedback ?? this.feedback),
         exportedCsv: exportedCsv ?? this.exportedCsv,
         exportedFilePath: exportedFilePath ?? this.exportedFilePath,
       );
@@ -120,6 +119,14 @@ class SettingsController extends Notifier<SettingsState> {
       case Success<SyncResult>(:final value):
         await ref.read(pendingOutboxCountProvider.notifier).refresh();
         if (!ref.mounted) return;
+        final publishRuns = ref.read(benchmarkRunPublisherProvider);
+        if (publishRuns != null &&
+            value.skippedReason == null &&
+            !isRunningBenchmark) {
+          // A failure here is retried by the background sync later.
+          await publishRuns();
+          if (!ref.mounted) return;
+        }
         if (value.syncedCount > 0) {
           final now = DateTime.now().toUtc();
           ref.read(lastSyncAtProvider.notifier).recordSync(now);
@@ -129,19 +136,19 @@ class SettingsController extends Notifier<SettingsState> {
           }
           if (!ref.mounted) return;
         }
-        final String msg;
+        final EaFeedback feedback;
         if (value.skippedReason != null) {
-          msg = 'Synchronisation reportée (${value.skippedReason}).';
+          feedback = const SyncSkippedFeedback();
         } else if (value.failedCount > 0) {
-          msg = 'Échec réseau (${value.failedCount} en attente de reprise).';
+          feedback = SyncFailedFeedback(value.failedCount);
         } else {
-          msg = '${value.syncedCount} mesure(s) synchronisée(s).';
+          feedback = SyncDoneFeedback(value.syncedCount);
         }
-        state = state.copyWith(isSyncing: false, feedbackMessage: msg);
+        state = state.copyWith(isSyncing: false, feedback: feedback);
       case Err<SyncResult>(:final failure):
         state = state.copyWith(
           isSyncing: false,
-          feedbackMessage: failure.message,
+          feedback: FailureFeedback(failure),
         );
     }
   }
@@ -168,16 +175,13 @@ class SettingsController extends Notifier<SettingsState> {
           }
         }
 
-        final suffix = savedPath == null
-            ? ' (copié).'
-            : ' · enregistré : $savedPath';
         state = state.copyWith(
           exportedCsv: value,
           exportedFilePath: savedPath,
-          feedbackMessage: 'Export CSV prêt ($lines lignes)$suffix',
+          feedback: CsvExportedFeedback(lines: lines, savedPath: savedPath),
         );
       case Err<String>(:final failure):
-        state = state.copyWith(feedbackMessage: failure.message);
+        state = state.copyWith(feedback: FailureFeedback(failure));
     }
   }
 

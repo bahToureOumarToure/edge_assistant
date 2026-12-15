@@ -33,6 +33,7 @@ class _InMemoryVoskClient implements VoskClient {
   int stopCount = 0;
   int wakeWordStartCount = 0;
   int wakeWordStopCount = 0;
+  final List<bool> stopKeepAudioFlags = [];
   int disposeCount = 0;
 
   @override
@@ -99,8 +100,9 @@ class _InMemoryVoskClient implements VoskClient {
   }
 
   @override
-  Future<void> stopWakeWord() async {
+  Future<void> stopWakeWord({bool keepAudioForCommand = false}) async {
     wakeWordStopCount++;
+    stopKeepAudioFlags.add(keepAudioForCommand);
   }
 
   @override
@@ -372,6 +374,8 @@ void main() {
       await adapter.stop();
       expect(adapter.isActive, isFalse);
       expect(client.wakeWordStopCount, equals(1));
+      // Stopped right after a wake event: microphone handed over.
+      expect(client.stopKeepAudioFlags, equals([true]));
       await sub.cancel();
       await adapter.dispose();
 
@@ -386,6 +390,55 @@ void main() {
         isA<ModelNotReadyFailure>(),
       );
       await missingAdapter.dispose();
+    });
+
+    test('stopping long after a wake event releases the microphone', () async {
+      var now = DateTime.utc(2026, 12, 15, 9);
+      final client = _InMemoryVoskClient();
+      final adapter = VoskWakeWordAdapter(
+        modelPathResolver: () async => '/data/app/vosk-model-small-fr',
+        modelDirectoryChecker: (_) => true,
+        client: client,
+        now: () => now,
+      );
+      final sub = adapter.events().listen((_) {});
+
+      await adapter.start();
+      await adapter.stop();
+      expect(client.stopKeepAudioFlags, equals([false]));
+
+      await adapter.start();
+      client.emitWakeWordRaw(
+        const VoskRawEvent(text: 'hey eniad', isFinal: false),
+      );
+      await Future<void>.delayed(Duration.zero);
+      now = now.add(const Duration(seconds: 10));
+      await adapter.stop();
+      expect(client.stopKeepAudioFlags, equals([false, false]));
+
+      await sub.cancel();
+      await adapter.dispose();
+    });
+
+    test('WakeWordMatcher strips a leading wake phrase only', () {
+      const matcher = WakeWordMatcher();
+      expect(
+        matcher.stripLeadingWakePhrase('hey eniad ouvre WhatsApp'),
+        equals('ouvre WhatsApp'),
+      );
+      expect(
+        matcher.stripLeadingWakePhrase('ok assistant quelle heure est-il'),
+        equals('quelle heure est-il'),
+      );
+      expect(matcher.stripLeadingWakePhrase('hey eniad'), isEmpty);
+      expect(
+        matcher.stripLeadingWakePhrase('ouvre WhatsApp'),
+        equals('ouvre WhatsApp'),
+      );
+      expect(
+        matcher.stripLeadingWakePhrase("c'est quoi l'eniac"),
+        equals("c'est quoi l'eniac"),
+      );
     });
   });
 }

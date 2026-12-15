@@ -52,8 +52,7 @@ class MeteredVisionPort implements VisionPort {
             ? value.latencyMs
             : sw.elapsedMilliseconds;
         final isCloud = value.provenance == Provenance.cloud;
-        final routingRule = deviceState.hasNetwork &&
-                !deviceState.isCloudCircuitOpen
+        final routingRule = deviceState.isCloudReachable
             ? (isCloud ? RoutingRule.thermal : RoutingRule.defaultLocal)
             : RoutingRule.availability;
 

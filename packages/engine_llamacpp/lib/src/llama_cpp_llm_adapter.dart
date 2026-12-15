@@ -259,6 +259,7 @@ class LlamaCppLlmAdapter implements LlmPort {
         threads: params.threads,
         numGpuLayers: params.numGpuLayers,
         temperature: params.temperature,
+        repeatPenalty: params.repeatPenalty,
         logger: _logger,
         onChunk: (chunk) {
           if (finished || cancelRequested || controller.isClosed) {

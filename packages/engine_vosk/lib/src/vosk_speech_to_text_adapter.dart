@@ -6,6 +6,7 @@ import 'dart:collection';
 
 import 'package:domain/domain.dart';
 import 'package:engine_vosk/src/vosk_channel_client.dart';
+import 'package:engine_vosk/src/wake_word_matcher.dart';
 import 'package:flutter/services.dart';
 
 class _VoskListenSession {
@@ -51,18 +52,25 @@ class _VoskListenSession {
 /// [SpeechToTextPort].
 class VoskSpeechToTextAdapter implements SpeechToTextPort {
   /// Creates a [VoskSpeechToTextAdapter].
+  ///
+  /// [wakeWordMatcher] removes a leading wake phrase from transcripts: after
+  /// a hands-free trigger the microphone is handed over without a gap, so
+  /// the first words heard may still be "Hey ENIAD".
   new({
     VoskModelPathResolver? modelPathResolver,
     VoskClient? client,
     this.sampleRate = 16000.0,
     bool Function(String path)? modelDirectoryChecker,
-  }) : _modelPathResolver =
+    WakeWordMatcher wakeWordMatcher = const WakeWordMatcher(),
+  }) : _wakeWordMatcher = wakeWordMatcher,
+       _modelPathResolver =
            modelPathResolver ?? MethodChannelVoskClient.resolveDefaultModelPath,
        _client = client ?? MethodChannelVoskClient(),
        _modelDirectoryChecker =
            modelDirectoryChecker ??
            MethodChannelVoskClient.modelDirectoryExists;
 
+  final WakeWordMatcher _wakeWordMatcher;
   final VoskModelPathResolver _modelPathResolver;
   final VoskClient _client;
   final bool Function(String path) _modelDirectoryChecker;
@@ -148,12 +156,13 @@ class VoskSpeechToTextAdapter implements SpeechToTextPort {
         if (session.isClosed || !identical(_activeSession, session)) {
           return;
         }
-        final trimmed = rawEvent.text.trim();
+        final rawText = rawEvent.text.trim();
         final isClosingEvent =
             rawEvent.isFinal &&
             (rawEvent.type == 'final' ||
                 rawEvent.type == 'timeout' ||
-                trimmed.isNotEmpty);
+                rawText.isNotEmpty);
+        final trimmed = _wakeWordMatcher.stripLeadingWakePhrase(rawText);
         if (trimmed.isEmpty && !isClosingEvent) {
           return;
         }

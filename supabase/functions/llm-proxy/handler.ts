@@ -44,6 +44,7 @@ interface ProxyRequestPayload {
   stream?: unknown;
   enable_thinking?: unknown;
   contains_sensitive_data?: unknown;
+  probe?: unknown;
 }
 
 const MAX_BODY_BYTES = 16_384;
@@ -245,6 +246,13 @@ export async function handleLlmProxyRequest(
     payload = decoded as ProxyRequestPayload;
   } catch {
     return jsonResponse(400, { error: "malformed_json" });
+  }
+
+  // Configuration probe: tells the app whether a cloud LLM is configured,
+  // without calling the upstream model (no cost, no prompt, no secret).
+  if (payload.probe === true) {
+    const configured = (deps.env.CLOUD_LLM_BASE_URL?.trim() ?? "").length > 0;
+    return jsonResponse(200, { configured });
   }
 
   if (payload.enable_thinking === true) {

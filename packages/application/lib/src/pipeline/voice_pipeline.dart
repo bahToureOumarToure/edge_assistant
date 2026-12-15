@@ -4,6 +4,7 @@ library;
 import 'dart:async';
 
 import 'package:application/src/pipeline/sentence_splitter.dart';
+import 'package:application/src/pipeline/speech_text_sanitizer.dart';
 import 'package:application/src/routing/routing_strategy.dart';
 import 'package:application/src/use_cases/ask_question.dart';
 import 'package:application/src/use_cases/execute_command.dart';
@@ -183,7 +184,10 @@ class VoicePipeline {
     if (intent != null &&
         intent.kind == IntentKind.command &&
         intent.command != null) {
-      final actionResult = await _executeCommand.execute(trimmed);
+      final actionResult = await _executeCommand.executeIntent(
+        intent,
+        text: trimmed,
+      );
       switch (actionResult) {
         case Success<ActionResult>(:final value):
           yield VoiceCommandExecuted(value);
@@ -203,32 +207,30 @@ class VoicePipeline {
     );
 
     final splitter = SentenceSplitter();
+    // Speech runs on its own sequential queue so TTS playback never applies
+    // backpressure to the LLM token stream: the UI keeps streaming and the
+    // inference timings measured upstream exclude speaking time.
+    final speech = _SpeechQueue(
+      textToSpeech: _textToSpeech,
+      cancelToken: effectiveToken,
+    );
     await for (final event in _askQuestion.execute(
       utterance,
       cancelToken: effectiveToken,
       strategyOverride: strategyOverride,
     )) {
+      yield* Stream.fromIterable(speech.takeSpoken());
       switch (event) {
         case AskQuestionRouted(:final decision):
           yield VoiceQuestionStarted(decision);
         case AskQuestionToken(:final provenance, :final token):
           yield VoiceAnswerToken(provenance: provenance, token: token);
-          final readySentences = splitter.addChunk(token.text);
-          for (final sentence in readySentences) {
-            if (effectiveToken.isCancelled) break;
-            final speakResult = await _textToSpeech.speak(sentence);
-            if (speakResult case Success<void>()) {
-              yield VoiceSentenceSpoken(sentence);
-            }
-          }
+          splitter.addChunk(token.text).forEach(speech.enqueue);
         case AskQuestionCompleted(:final answer):
           final tail = splitter.flush();
-          if (tail != null && !effectiveToken.isCancelled) {
-            final speakResult = await _textToSpeech.speak(tail);
-            if (speakResult case Success<void>()) {
-              yield VoiceSentenceSpoken(tail);
-            }
-          }
+          if (tail != null) speech.enqueue(tail);
+          await speech.drained;
+          yield* Stream.fromIterable(speech.takeSpoken());
           yield VoiceQuestionFinished(answer);
         case AskQuestionFailed(:final failure):
           splitter.clear();
@@ -239,6 +241,8 @@ class VoicePipeline {
           }
       }
     }
+    await speech.drained;
+    yield* Stream.fromIterable(speech.takeSpoken());
   }
 
   /// Cancels active listening, LLM generation, and TTS playback (US-A6).
@@ -252,4 +256,49 @@ class VoicePipeline {
     Success<Transcript>(:final value) => value.isFinal,
     Err<Transcript>() => false,
   };
+}
+
+/// Sequential, non-blocking TTS queue used by [VoicePipeline].
+///
+/// Sentences are spoken one after another in enqueue order while the caller
+/// keeps consuming LLM tokens. Pending sentences are skipped once the
+/// [CancelToken] is cancelled.
+final class _SpeechQueue {
+  new({
+    required TextToSpeechPort textToSpeech,
+    required CancelToken cancelToken,
+  }) : _textToSpeech = textToSpeech,
+       _cancelToken = cancelToken;
+
+  final TextToSpeechPort _textToSpeech;
+  final CancelToken _cancelToken;
+  final List<VoiceSentenceSpoken> _spoken = [];
+  Future<void> _tail = Future<void>.value();
+
+  /// Completes once every sentence enqueued so far has been handled.
+  Future<void> get drained => _tail;
+
+  /// Schedules [sentence] after the sentences already queued.
+  ///
+  /// Markdown is removed first; a sentence left with nothing to say, such
+  /// as a lone list number, is skipped.
+  void enqueue(String sentence) {
+    final speakable = SpeechTextSanitizer.sanitize(sentence);
+    if (speakable.isEmpty) return;
+    _tail = _tail.then((_) async {
+      if (_cancelToken.isCancelled) return;
+      final result = await _textToSpeech.speak(speakable);
+      if (result case Success<void>() when !_cancelToken.isCancelled) {
+        _spoken.add(VoiceSentenceSpoken(speakable));
+      }
+    });
+  }
+
+  /// Returns and clears the sentences spoken since the previous call.
+  List<VoiceSentenceSpoken> takeSpoken() {
+    if (_spoken.isEmpty) return const [];
+    final done = List<VoiceSentenceSpoken>.of(_spoken);
+    _spoken.clear();
+    return done;
+  }
 }

@@ -91,6 +91,7 @@ abstract interface class LlamaCppBackend {
     required int numGpuLayers,
     required double temperature,
     required LlamaRawChunkCallback onChunk,
+    double repeatPenalty = 1.0,
     void Function(String log)? logger,
   });
 
@@ -123,6 +124,7 @@ class FllamaCppBackend implements LlamaCppBackend {
     required int threads,
     required int numGpuLayers,
     required double temperature,
+    double repeatPenalty = 1.0,
     void Function(String log)? logger,
   }) {
     final openAiRequest = OpenAiRequest(
@@ -135,6 +137,7 @@ class FllamaCppBackend implements LlamaCppBackend {
       contextSize: contextSize,
       numGpuLayers: numGpuLayers,
       temperature: temperature,
+      repeatPenalty: repeatPenalty,
       // Mandatory: Qwen3.5 thinking mode is far too slow on Helio G37.
       enableThinking: false,
       logger: logger,
@@ -177,6 +180,7 @@ class FllamaCppBackend implements LlamaCppBackend {
     required int numGpuLayers,
     required double temperature,
     required LlamaRawChunkCallback onChunk,
+    double repeatPenalty = 1.0,
     void Function(String log)? logger,
   }) {
     final request = buildInferenceRequest(
@@ -188,6 +192,7 @@ class FllamaCppBackend implements LlamaCppBackend {
       threads: threads,
       numGpuLayers: numGpuLayers,
       temperature: temperature,
+      repeatPenalty: repeatPenalty,
       logger: logger,
     );
 

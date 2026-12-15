@@ -28,6 +28,7 @@ import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
 import java.io.File
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.sqrt
@@ -58,7 +59,21 @@ class EngineVoskPlugin :
         private const val TARGET_RMS = 3500.0
         private const val MIN_SPEECH_RMS = 110.0
         private const val MAX_SOFTWARE_GAIN = 2.6f
+
+        // Wake word -> command hand-over: how long the microphone stays open
+        // after a wake-triggered stop, and how much audio it may buffer.
+        private const val WAKE_HANDOFF_LINGER_MS = 2000L
+        private const val WAKE_HANDOFF_MAX_CHUNKS = 40
     }
+
+    /** Live wake-word capture handed over to a command capture. */
+    private class WakeHandOff(
+        val recorder: AudioRecord,
+        val agc: AutomaticGainControl?,
+        val noiseSuppressor: NoiseSuppressor?,
+        val chunkShorts: Int,
+        val preroll: List<ShortArray>,
+    )
 
     private enum class CaptureMode {
         COMMAND,
@@ -85,6 +100,14 @@ class EngineVoskPlugin :
     private var activeRecorder: AudioRecord? = null
     private var activeCaptureThread: Thread? = null
     private var activeMode: CaptureMode? = null
+    private var activeAgc: AutomaticGainControl? = null
+    private var activeNoiseSuppressor: NoiseSuppressor? = null
+    private var activeChunkShorts: Int = 0
+    private var activeSampleRate: Float = 16000.0f
+    private var activeLingerFlag: AtomicBoolean? = null
+    private var activeHandOffFlag: AtomicBoolean? = null
+    private var activeLingerQueue: ConcurrentLinkedQueue<ShortArray>? = null
+    private var lingerGeneration: Long = 0L
 
     private var pendingPermissionResult: Result? = null
     private var pendingSampleRate: Float = 16000.0f
@@ -182,7 +205,12 @@ class EngineVoskPlugin :
                 startCaptureWithPermissionCheck(rate, CaptureMode.WAKE_WORD, result)
             }
             "stopWakeWord" -> {
-                stopCapture(modeFilter = CaptureMode.WAKE_WORD, result = result)
+                val keepAudio = call.argument<Boolean>("keepAudioForCommand") ?: false
+                if (keepAudio) {
+                    lingerWakeCapture(result)
+                } else {
+                    stopCapture(modeFilter = CaptureMode.WAKE_WORD, result = result)
+                }
             }
             "dispose" -> {
                 disposeNative(result)
@@ -315,7 +343,14 @@ class EngineVoskPlugin :
                     return@execute
                 }
 
-                stopCaptureInternal()
+                val handOff = if (mode == CaptureMode.COMMAND) {
+                    takeLingeringWakeCapture(sampleRate)
+                } else {
+                    null
+                }
+                if (handOff == null) {
+                    stopCaptureInternal()
+                }
 
                 val rateHz = sampleRate.toInt().coerceAtLeast(8000)
                 val minBufBytes = AudioRecord.getMinBufferSize(
@@ -323,19 +358,25 @@ class EngineVoskPlugin :
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
                 )
-                val chunkShorts = maxOf(rateHz / 10, 1600)
+                val chunkShorts = handOff?.chunkShorts ?: maxOf(rateHz / 10, 1600)
                 val bufferBytes = maxOf(minBufBytes * 2, chunkShorts * 4)
 
-                val recorder = createBestRecorder(rateHz, bufferBytes)
+                val recorder = handOff?.recorder
+                    ?: createBestRecorder(rateHz, bufferBytes)
                     ?: throw IllegalStateException("AudioRecord indisponible sur cet appareil.")
                 val voskRecognizer = try {
                     Recognizer(activeModel, sampleRate)
                 } catch (e: Exception) {
-                    recorder.runCatching { release() }
+                    handOff?.agc?.runCatching { release() }
+                    handOff?.noiseSuppressor?.runCatching { release() }
+                    recorder.runCatching {
+                        stop()
+                        release()
+                    }
                     throw e
                 }
 
-                val agc = runCatching {
+                val agc = if (handOff != null) handOff.agc else runCatching {
                     if (AutomaticGainControl.isAvailable()) {
                         AutomaticGainControl.create(recorder.audioSessionId)?.apply {
                             enabled = true
@@ -345,7 +386,7 @@ class EngineVoskPlugin :
                     }
                 }.getOrNull()
 
-                val noiseSuppressor = runCatching {
+                val noiseSuppressor = if (handOff != null) handOff.noiseSuppressor else runCatching {
                     if (NoiseSuppressor.isAvailable()) {
                         NoiseSuppressor.create(recorder.audioSessionId)?.apply {
                             enabled = true
@@ -356,6 +397,10 @@ class EngineVoskPlugin :
                 }.getOrNull()
 
                 val stopFlag = AtomicBoolean(false)
+                val lingerFlag = AtomicBoolean(false)
+                val handOffFlag = AtomicBoolean(false)
+                val lingerQueue = ConcurrentLinkedQueue<ShortArray>()
+                val preroll = handOff?.preroll ?: emptyList()
                 val captureThread = Thread(
                     {
                         runCaptureLoop(
@@ -366,6 +411,10 @@ class EngineVoskPlugin :
                             noiseSuppressor = noiseSuppressor,
                             chunkShorts = chunkShorts,
                             stopFlag = stopFlag,
+                            lingerFlag = lingerFlag,
+                            handOffFlag = handOffFlag,
+                            lingerQueue = lingerQueue,
+                            preroll = preroll,
                         )
                     },
                     "vosk-audio-${mode.name.lowercase()}",
@@ -375,8 +424,17 @@ class EngineVoskPlugin :
                 activeRecorder = recorder
                 activeCaptureThread = captureThread
                 activeMode = mode
+                activeAgc = agc
+                activeNoiseSuppressor = noiseSuppressor
+                activeChunkShorts = chunkShorts
+                activeSampleRate = sampleRate
+                activeLingerFlag = lingerFlag
+                activeHandOffFlag = handOffFlag
+                activeLingerQueue = lingerQueue
 
-                recorder.startRecording()
+                if (handOff == null) {
+                    recorder.startRecording()
+                }
                 captureThread.start()
                 mainHandler.post { result.success(null) }
             } catch (e: Exception) {
@@ -433,8 +491,15 @@ class EngineVoskPlugin :
         noiseSuppressor: NoiseSuppressor?,
         chunkShorts: Int,
         stopFlag: AtomicBoolean,
+        lingerFlag: AtomicBoolean,
+        handOffFlag: AtomicBoolean,
+        lingerQueue: ConcurrentLinkedQueue<ShortArray>,
+        preroll: List<ShortArray>,
     ) {
         val shortBuffer = ShortArray(chunkShorts)
+        // Audio buffered during a wake-word hand-over, already gain-adjusted:
+        // fed to the recognizer before any fresh read.
+        val pendingPreroll = ArrayDeque(preroll)
         var currentGain = 1.0f
 
         val accumulated = StringBuilder()
@@ -446,17 +511,35 @@ class EngineVoskPlugin :
 
         try {
             while (!stopFlag.get()) {
-                val readCount = recorder.read(shortBuffer, 0, shortBuffer.size)
-                if (readCount < 0) {
-                    break
+                val buffered = pendingPreroll.removeFirstOrNull()
+                val chunk: ShortArray
+                val readCount: Int
+                if (buffered != null) {
+                    chunk = buffered
+                    readCount = buffered.size
+                } else {
+                    readCount = recorder.read(shortBuffer, 0, shortBuffer.size)
+                    if (readCount < 0) {
+                        break
+                    }
+                    if (readCount == 0) {
+                        continue
+                    }
+                    currentGain = applySoftwareGain(shortBuffer, readCount, currentGain)
+                    chunk = shortBuffer
                 }
-                if (readCount == 0) {
+
+                if (mode == CaptureMode.WAKE_WORD && lingerFlag.get()) {
+                    // Wake word already detected: keep listening for the
+                    // command capture that is about to take over.
+                    if (lingerQueue.size < WAKE_HANDOFF_MAX_CHUNKS) {
+                        lingerQueue.add(chunk.copyOf(readCount))
+                    }
                     continue
                 }
 
-                currentGain = applySoftwareGain(shortBuffer, readCount, currentGain)
                 val nowMs = SystemClock.elapsedRealtime()
-                val completedSegment = voskRecognizer.acceptWaveForm(shortBuffer, readCount)
+                val completedSegment = voskRecognizer.acceptWaveForm(chunk, readCount)
 
                 if (mode == CaptureMode.WAKE_WORD) {
                     if (completedSegment) {
@@ -567,11 +650,15 @@ class EngineVoskPlugin :
                 }
             }
         } finally {
-            agc?.runCatching { release() }
-            noiseSuppressor?.runCatching { release() }
-            recorder.runCatching {
-                stop()
-                release()
+            // On a hand-over the recorder and its effects stay alive: the
+            // command capture reuses them without any audio gap.
+            if (!handOffFlag.get()) {
+                agc?.runCatching { release() }
+                noiseSuppressor?.runCatching { release() }
+                recorder.runCatching {
+                    stop()
+                    release()
+                }
             }
             voskRecognizer.runCatching { close() }
         }
@@ -654,10 +741,98 @@ class EngineVoskPlugin :
         if (thread != null && thread.isAlive && thread !== Thread.currentThread()) {
             runCatching { thread.join(600) }
         }
+        clearActiveCapture()
+    }
+
+    private fun clearActiveCapture() {
         activeStopFlag = null
         activeRecorder = null
         activeCaptureThread = null
         activeMode = null
+        activeAgc = null
+        activeNoiseSuppressor = null
+        activeLingerFlag = null
+        activeHandOffFlag = null
+        activeLingerQueue = null
+        lingerGeneration++
+    }
+
+    /**
+     * Stops wake-word recognition but keeps the microphone open for
+     * [WAKE_HANDOFF_LINGER_MS], buffering audio for a command capture that
+     * usually starts a few hundred milliseconds later. Released automatically
+     * when no command capture takes over in time.
+     */
+    private fun lingerWakeCapture(result: Result) {
+        workerExecutor.execute {
+            val lingerFlag = activeLingerFlag
+            if (activeMode != CaptureMode.WAKE_WORD || lingerFlag == null) {
+                stopCaptureInternal()
+                mainHandler.post { result.success(null) }
+                return@execute
+            }
+            lingerFlag.set(true)
+            val generation = lingerGeneration
+            mainHandler.postDelayed(
+                {
+                    workerExecutor.execute {
+                        if (generation == lingerGeneration &&
+                            activeMode == CaptureMode.WAKE_WORD
+                        ) {
+                            stopCaptureInternal()
+                        }
+                    }
+                },
+                WAKE_HANDOFF_LINGER_MS,
+            )
+            mainHandler.post { result.success(null) }
+        }
+    }
+
+    /**
+     * Takes over a lingering wake-word capture: stops its thread without
+     * releasing the recorder and returns the recorder, its audio effects and
+     * the audio buffered since the wake word. Returns `null` when there is
+     * nothing to take over (no linger, other sample rate, thread stuck).
+     * Must run on [workerExecutor].
+     */
+    private fun takeLingeringWakeCapture(sampleRate: Float): WakeHandOff? {
+        val lingerFlag = activeLingerFlag
+        val handOffFlag = activeHandOffFlag
+        val recorder = activeRecorder
+        val queue = activeLingerQueue
+        if (activeMode != CaptureMode.WAKE_WORD ||
+            lingerFlag?.get() != true ||
+            handOffFlag == null ||
+            recorder == null ||
+            queue == null ||
+            activeSampleRate != sampleRate
+        ) {
+            return null
+        }
+
+        handOffFlag.set(true)
+        activeStopFlag?.set(true)
+        val thread = activeCaptureThread
+        if (thread != null && thread.isAlive && thread !== Thread.currentThread()) {
+            runCatching { thread.join(600) }
+        }
+        if (thread != null && thread.isAlive) {
+            // The capture thread did not exit: fall back to a clean restart.
+            handOffFlag.set(false)
+            stopCaptureInternal()
+            return null
+        }
+
+        val handOff = WakeHandOff(
+            recorder = recorder,
+            agc = activeAgc,
+            noiseSuppressor = activeNoiseSuppressor,
+            chunkShorts = activeChunkShorts,
+            preroll = queue.toList(),
+        )
+        clearActiveCapture()
+        return handOff
     }
 
     private fun releaseResourcesInternal() {

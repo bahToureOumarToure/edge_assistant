@@ -27,6 +27,42 @@ class _WorkmanagerDeviceStatePort implements DeviceStatePort {
   Stream<DeviceState> states() => const Stream<DeviceState>.empty();
 }
 
+/// Outcome of [publishTerminalBenchmarkRuns].
+typedef BenchmarkRunPublication = ({int published, bool hadFailure});
+
+/// Publishes every finished benchmark run not yet sent to Supabase.
+///
+/// The back-office view `completed_measurements_v` hides benchmark
+/// measurements until their run row exists with status `completed`, so
+/// this must follow every measurement upload, manual or in background.
+/// Only terminal runs are sent: the anon key may insert but never update,
+/// so a run published while `running` would stay hidden for good.
+Future<BenchmarkRunPublication> publishTerminalBenchmarkRuns({
+  required DriftBenchmarkRunStore runStore,
+  required SupabaseMeasurementStoreAdapter adapter,
+}) async {
+  if (await runStore.isBenchmarkRunning()) {
+    return (published: 0, hadFailure: false);
+  }
+  final runsRes = await runStore.unsyncedTerminalRuns();
+  if (runsRes case Err<List<BenchmarkRun>>()) {
+    return (published: 0, hadFailure: true);
+  }
+  final runs = (runsRes as Success<List<BenchmarkRun>>).value;
+  var published = 0;
+  var hadFailure = false;
+  for (final run in runs) {
+    final uploadRes = await adapter.upsertBenchmarkRun(run);
+    if (uploadRes.isSuccess) {
+      await runStore.markRunSynced(run.id);
+      published++;
+    } else {
+      hadFailure = true;
+    }
+  }
+  return (published: published, hadFailure: hadFailure);
+}
+
 /// Top-level WorkManager entrypoint executing headless SQLite WAL sync.
 @pragma('vm:entry-point')
 void edgeAssistantWorkmanagerDispatcher() {
@@ -111,19 +147,13 @@ Future<bool> runBackgroundSyncTask({
       }
     }
 
-    if (supabaseAdapter != null && !await runStore.isBenchmarkRunning()) {
-      final runsRes = await runStore.unsyncedTerminalRuns();
-      if (runsRes case Success<List<BenchmarkRun>>(value: final runs)) {
-        for (final run in runs) {
-          final uploadRes = await supabaseAdapter.upsertBenchmarkRun(run);
-          if (uploadRes.isSuccess) {
-            await runStore.markRunSynced(run.id);
-            syncedAny = true;
-          } else {
-            hadTransientFailure = true;
-          }
-        }
-      }
+    if (supabaseAdapter != null) {
+      final publication = await publishTerminalBenchmarkRuns(
+        runStore: runStore,
+        adapter: supabaseAdapter,
+      );
+      if (publication.published > 0) syncedAny = true;
+      if (publication.hadFailure) hadTransientFailure = true;
     }
 
     if (syncedAny) {

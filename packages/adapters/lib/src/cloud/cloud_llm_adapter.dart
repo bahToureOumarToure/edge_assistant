@@ -153,19 +153,44 @@ class DartIoCloudHttpTransport implements CloudHttpTransport {
 /// Streaming [LlmPort] communicating with the `llm-proxy` Edge Function.
 class CloudLlmAdapter implements LlmPort {
   /// Creates a [CloudLlmAdapter].
+  ///
+  /// With [probeOnPreload], [preload] asks the proxy (`{"probe": true}`, no
+  /// LLM call) whether a cloud backend is configured server-side.
   new({
     required this._config,
     CloudHttpTransport? transport,
     bool initiallyLoaded = false,
+    this.probeOnPreload = false,
   }) : _transport = transport ?? DartIoCloudHttpTransport(),
        _isLoaded = initiallyLoaded;
+
+  /// Error code returned by `llm-proxy` when no cloud LLM is configured.
+  static const String unconfiguredErrorCode = 'cloud_llm_unconfigured';
+
+  static const Duration _probeTimeout = Duration(seconds: 5);
 
   final CloudLlmConfig _config;
   final CloudHttpTransport _transport;
   bool _isLoaded;
+  bool _isConfigured = true;
+  final StreamController<bool> _configuredChanges =
+      StreamController<bool>.broadcast();
+
+  /// Whether [preload] checks the server-side configuration first.
+  final bool probeOnPreload;
 
   @override
   bool get isLoaded => _isLoaded;
+
+  /// Whether the proxy has a cloud backend configured.
+  ///
+  /// Starts `true` and becomes `false` as soon as the proxy reports
+  /// [unconfiguredErrorCode]; it then stays `false` for the app session, so
+  /// no further request is sent to a proxy that cannot answer.
+  bool get isConfigured => _isConfigured;
+
+  /// Emits the new [isConfigured] value whenever it changes.
+  Stream<bool> get configuredChanges => _configuredChanges.stream;
 
   @override
   Future<Result<void>> preload() async {
@@ -177,9 +202,81 @@ class CloudLlmAdapter implements LlmPort {
         ),
       );
     }
+    if (probeOnPreload && _isConfigured) {
+      await _probeServerConfiguration();
+    }
+    if (!_isConfigured) {
+      _isLoaded = false;
+      return const Err(_unconfiguredFailure);
+    }
     _isLoaded = true;
     return const Success(null);
   }
+
+  static const ModelNotReadyFailure _unconfiguredFailure =
+      ModelNotReadyFailure(
+        message: 'Aucun LLM cloud configuré sur le serveur (llm-proxy).',
+      );
+
+  void _markUnconfigured() {
+    _isLoaded = false;
+    if (!_isConfigured) return;
+    _isConfigured = false;
+    if (!_configuredChanges.isClosed) {
+      _configuredChanges.add(false);
+    }
+  }
+
+  /// Best-effort probe: only an explicit "not configured" answer changes
+  /// state. Older proxies without probe support, timeouts or offline errors
+  /// leave the adapter as it was (runtime 503 detection still applies).
+  Future<void> _probeServerConfiguration() async {
+    CloudHttpStreamResponse? response;
+    try {
+      response = await _transport.postStream(
+        uri: _config.endpointUri,
+        headers: _buildHeaders(),
+        bodyBytes: utf8.encode(jsonEncode({'probe': true})),
+        timeout: _probeTimeout,
+      );
+      final body = await _readSmallBody(response);
+      final error = body['error'];
+      if (error == unconfiguredErrorCode ||
+          (response.statusCode == 200 && body['configured'] == false)) {
+        _markUnconfigured();
+      }
+    } on Object {
+      // Offline or unreachable proxy: availability rules handle it later.
+    } finally {
+      response?.abort();
+    }
+  }
+
+  Future<Map<String, Object?>> _readSmallBody(
+    CloudHttpStreamResponse response,
+  ) async {
+    try {
+      final raw = await utf8.decoder
+          .bind(response.bodyStream)
+          .join()
+          .timeout(_probeTimeout);
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<Object?, Object?>) {
+        return decoded.cast<String, Object?>();
+      }
+    } on Object {
+      // Non-JSON or truncated body: treated as no information.
+    }
+    return const {};
+  }
+
+  Map<String, String> _buildHeaders() => <String, String>{
+    'apikey': _config.anonKey,
+    if (!_config.anonKey.startsWith('sb_publishable_'))
+      'authorization': 'Bearer ${_config.anonKey}',
+    'content-type': 'application/json',
+    'accept': 'text/event-stream, application/json',
+  };
 
   @override
   Stream<Result<Token>> generate(
@@ -200,7 +297,7 @@ class CloudLlmAdapter implements LlmPort {
     if (params.enableThinking) {
       yield const Err(
         ValidationFailure(
-          message: 'Architecture rule forbids enableThinking == true.',
+          message: 'Le mode réflexion du LLM est interdit.',
         ),
       );
       return;
@@ -208,7 +305,9 @@ class CloudLlmAdapter implements LlmPort {
 
     if (params.maxTokens <= 0) {
       yield const Err(
-        ValidationFailure(message: 'maxTokens must be positive.'),
+        ValidationFailure(
+          message: 'Le nombre maximal de jetons doit être positif.',
+        ),
       );
       return;
     }
@@ -255,13 +354,7 @@ class CloudLlmAdapter implements LlmPort {
         }),
       );
 
-      final headers = <String, String>{
-        'apikey': _config.anonKey,
-        if (!_config.anonKey.startsWith('sb_publishable_'))
-          'authorization': 'Bearer ${_config.anonKey}',
-        'content-type': 'application/json',
-        'accept': 'text/event-stream, application/json',
-      };
+      final headers = _buildHeaders();
 
       final response = await _transport.postStream(
         uri: _config.endpointUri,
@@ -278,6 +371,15 @@ class CloudLlmAdapter implements LlmPort {
       }
 
       if (response.statusCode < 200 || response.statusCode >= 300) {
+        if (response.statusCode == 503) {
+          final body = await _readSmallBody(response);
+          if (body['error'] == unconfiguredErrorCode) {
+            response.abort();
+            _markUnconfigured();
+            yield const Err(_unconfiguredFailure);
+            return;
+          }
+        }
         response.abort();
         yield Err(_mapHttpFailure(response.statusCode));
         return;
@@ -473,20 +575,22 @@ class CloudLlmAdapter implements LlmPort {
     }
   }
 
-  /// Releases underlying transport sockets.
-  Future<void> dispose() => _transport.close();
+  /// Releases underlying transport sockets and the status stream.
+  Future<void> dispose() async {
+    await _configuredChanges.close();
+    await _transport.close();
+  }
 
   NetworkFailure _mapHttpFailure(int statusCode) {
     if (statusCode == 404) {
       return const NetworkFailure(
-        message: 'Fonction proxy cloud introuvable (HTTP 404 — déployer '
-            'llm-proxy sur Supabase).',
+        message: 'Fonction proxy cloud introuvable (HTTP 404) : déployer '
+            'llm-proxy sur Supabase.',
       );
     }
     if (statusCode == 503) {
       return const NetworkFailure(
-        message: 'Serveur LLM cloud non configuré (HTTP 503 — '
-            'CLOUD_LLM_BASE_URL).',
+        message: 'Service LLM cloud momentanément indisponible (HTTP 503).',
       );
     }
     if (statusCode == 429) {

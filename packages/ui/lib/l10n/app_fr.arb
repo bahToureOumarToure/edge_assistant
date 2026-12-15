@@ -138,5 +138,53 @@
         "type": "int"
       }
     }
+  },
+  "feedbackSyncSkipped": "Synchronisation reportée : elle reprendra automatiquement sur Wi-Fi.",
+  "feedbackSyncFailed": "Échec réseau : {count} mesure(s) en attente de nouvel essai.",
+  "@feedbackSyncFailed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "feedbackSyncDone": "{count} mesure(s) synchronisée(s).",
+  "@feedbackSyncDone": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsCsvSaved": "Export CSV prêt ({lines} lignes), copié et enregistré : {path}",
+  "@settingsCsvSaved": {
+    "placeholders": {
+      "lines": {
+        "type": "int"
+      },
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "visionCloudUnavailableNote": "Comparaison cloud indisponible : la classification s'exécute sur le téléphone.",
+  "errorCancelled": "Action annulée.",
+  "errorNetwork": "Cloud injoignable pour le moment. Les réponses restent possibles en local.",
+  "errorModelNotReady": "Modèle pas encore prêt. Vérifiez que ses fichiers sont installés sur le téléphone.",
+  "errorInference": "Le moteur n'a pas pu terminer. Réessayez.",
+  "errorUnsupportedCommand": "Commande non disponible : cette application est hors liste blanche.",
+  "errorPermission": "Autorisation refusée. Activez le micro ou la caméra dans les réglages Android.",
+  "errorStorage": "Enregistrement local impossible. Libérez de l'espace puis réessayez.",
+  "errorCircuitOpen": "Cloud momentanément indisponible : exécution locale.",
+  "errorPrivacy": "Données personnelles détectées : la requête reste sur le téléphone.",
+  "errorUnexpected": "Une erreur inattendue est survenue. Réessayez.",
+  "visionUncertainNote": "Résultat incertain : l'objet ne fait peut-être pas partie des classes connues du modèle.",
+  "visionAlternativesLabel": "Autres possibilités : {labels}",
+  "@visionAlternativesLabel": {
+    "placeholders": {
+      "labels": {
+        "type": "String"
+      }
+    }
   }
 }

@@ -10,6 +10,9 @@ import 'package:path_provider/path_provider.dart';
 /// Resolves an on-disk model or label file path asynchronously.
 typedef TfliteVisionPathResolver = Future<String> Function();
 
+/// Runner-up label decoded from the native plugin.
+typedef TfliteVisionCandidate = ({String label, double confidence});
+
 /// Raw classification result decoded from the native Android TFLite plugin.
 @immutable
 class TfliteVisionClassification {
@@ -19,6 +22,7 @@ class TfliteVisionClassification {
     required this.confidence,
     required this.latencyMs,
     required this.modelName,
+    this.alternatives = const [],
   });
 
   /// Predicted human-readable class label.
@@ -32,6 +36,9 @@ class TfliteVisionClassification {
 
   /// Model identifier returned by the runtime.
   final String modelName;
+
+  /// Runner-up labels in decreasing confidence, possibly empty.
+  final List<TfliteVisionCandidate> alternatives;
 }
 
 /// Parses a `classify` MethodChannel map into [TfliteVisionClassification].
@@ -61,7 +68,26 @@ TfliteVisionClassification? parseTfliteVisionResponse(Object? raw) {
     confidence: confidence,
     latencyMs: latencyMs,
     modelName: modelName,
+    alternatives: _parseAlternatives(raw['alternatives']),
   );
+}
+
+List<TfliteVisionCandidate> _parseAlternatives(Object? raw) {
+  if (raw is! List<Object?>) return const [];
+  final candidates = <TfliteVisionCandidate>[];
+  for (final entry in raw) {
+    if (entry is! Map<Object?, Object?>) continue;
+    final label = entry['label'];
+    final confidence = entry['confidence'];
+    if (label is! String || label.trim().isEmpty) continue;
+    candidates.add((
+      label: label.trim(),
+      confidence: confidence is num
+          ? confidence.toDouble().clamp(0.0, 1.0)
+          : 0.0,
+    ));
+  }
+  return candidates;
 }
 
 /// Abstraction over native Android TFLite channels for deterministic testing.
@@ -101,11 +127,19 @@ class MethodChannelTfliteVisionClient implements TfliteVisionClient {
     return '${dir.path}/$fileName';
   }
 
-  /// Resolves `<applicationSupportDirectory>/imagenet_labels.txt`.
+  /// Optional French label file, one entry per line in ImageNet order.
+  static const String localizedLabelsFileName = 'imagenet_labels_fr.txt';
+
+  /// Resolves the label file under `<applicationSupportDirectory>`.
+  ///
+  /// [localizedLabelsFileName] is preferred when it was copied next to the
+  /// model; the English ImageNet list named [fileName] is used otherwise.
   static Future<String> resolveDefaultLabelsPath({
     String fileName = 'imagenet_labels.txt',
   }) async {
     final dir = await getApplicationSupportDirectory();
+    final localized = '${dir.path}/$localizedLabelsFileName';
+    if (fileExists(localized)) return localized;
     return '${dir.path}/$fileName';
   }
 

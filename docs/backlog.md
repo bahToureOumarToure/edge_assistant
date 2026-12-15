@@ -68,18 +68,18 @@
 ## 2. Vision (moteur `engine_tflite` réalisé par l'utilisateur)
 
 ### US-V1 — Classifier une photo
-- **Statut** : Socle, UI, acquisition photo et contrat validés ; **budget matériel `< 200 ms` en attente du branchement utilisateur `packages/engine_tflite`**
+- **Statut** : Moteur réel `engine_tflite` branché (EfficientNet-Lite0 int8, XNNPACK) ; orientation EXIF, recadrage centré, top 3 et seuil d'incertitude ajoutés au lot P1 (ADR 0009). **Budget matériel `< 200 ms` à mesurer sur le Tecno Spark 10.**
 - **Critère (Étant donné / Quand / Alors)** :
   - **Étant donné** une photo prise ou choisie dans l'onglet Vision,
   - **Quand** la classification s'exécute via `ClassifyImage` (`VisionPort`),
-  - **Alors** le libellé, le score de confiance, la provenance et la latence s'affichent (cible `< 200 ms` en local sur Tecno Spark 10 une fois `engine_tflite` branché).
-- **Tests associés** : `packages/domain/lib/src/testing/vision_port_contract.dart`, `packages/application/test/classify_image_test.dart`, `app/test/stabilization_bridges_test.dart`, `app/test/i6_e2e_protocol_dry_run_test.dart`.
+  - **Alors** le libellé, le score de confiance, la provenance et la latence s'affichent (cible `< 200 ms` en local sur Tecno Spark 10). Sous 40 % de confiance, le résultat est présenté comme incertain avec deux autres possibilités.
+- **Tests associés** : `packages/domain/lib/src/testing/vision_port_contract.dart`, `packages/application/test/classify_image_test.dart`, `packages/engine_tflite/test/tflite_vision_adapter_test.dart`, `packages/ui/test/screens_test.dart`, `app/test/stabilization_bridges_test.dart`, `app/test/i6_e2e_protocol_dry_run_test.dart`.
 
 ### US-V2 — Vision hors ligne
-- **Statut** : Validé sur faux port & flux app (en attente de l'adaptateur TFLite utilisateur)
+- **Statut** : Validé sur faux port et adaptateur TFLite réel ; aucun port de vision cloud n'est branché en production, donc l'interrupteur cloud est masqué (ADR 0008). Mode avion à vérifier sur l'appareil.
 - **Critère (Étant donné / Quand / Alors)** :
   - **Étant donné** le téléphone en mode avion,
-  - **Quand** l'utilisateur classe une image (même avec la préférence cloud cochée),
+  - **Quand** l'utilisateur classe une image,
   - **Alors** la classification s'exécute sur le téléphone sans appel réseau.
 - **Tests associés** : `packages/application/test/classify_image_test.dart`, `packages/ui/test/screens_test.dart`, `app/test/i6_e2e_protocol_dry_run_test.dart`.
 
@@ -104,7 +104,7 @@
 - **Tests associés** : `packages/adapters/test/local_config_adapter_test.dart`, `app/test/i3_acceptance_test.dart`, `packages/ui/test/stabilization_features_test.dart`.
 
 ### US-T3 — Synchronisation hors ligne d'abord (Outbox + WorkManager)
-- **Statut** : Validé (I4)
+- **Statut** : Validé (I4) ; depuis le lot P2 (ADR 0010), la synchronisation manuelle publie aussi les séries terminées, sans quoi le back-office masquait leurs mesures jusqu'au passage de la tâche de fond.
 - **Critère (Étant donné / Quand / Alors)** :
   - **Étant donné** des mesures accumulées hors ligne dans l'outbox SQLite,
   - **Quand** le Wi-Fi revient hors série de mesures (`benchmark_running == false`),

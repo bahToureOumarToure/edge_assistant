@@ -73,5 +73,49 @@ void main() {
         isA<PermissionFailure>(),
       );
     });
+
+    test('executeIntent reuses the intent without classifying again',
+        () async {
+      final phoneAction = FakePhoneActionPort();
+      final useCase = ExecuteCommand(
+        // A second classification would surface this failure.
+        classifier: FakeIntentClassifierPort(
+          forcedFailure: const InferenceFailure(message: 'reclassified'),
+        ),
+        phoneAction: phoneAction,
+        allowedCommands: const {CommandType.openApp},
+      );
+      const wifi = Intent(
+        kind: IntentKind.command,
+        command: Command(
+          type: CommandType.openWifiSettings,
+          rawText: 'Ouvre le Wi-Fi',
+        ),
+      );
+      const whatsApp = Intent(
+        kind: IntentKind.command,
+        command: Command(
+          type: CommandType.openApp,
+          rawText: 'Ouvre WhatsApp',
+          parameters: {'appName': 'WhatsApp'},
+        ),
+      );
+
+      final allowed = await useCase.executeIntent(
+        whatsApp,
+        text: 'Ouvre WhatsApp',
+      );
+      expect(allowed.isSuccess, isTrue);
+
+      final blocked = await useCase.executeIntent(wifi, text: 'Ouvre le Wi-Fi');
+      expect(blocked.failureOrNull, isA<UnsupportedCommandFailure>());
+
+      final question = await useCase.executeIntent(
+        const Intent(kind: IntentKind.question),
+        text: "C'est quoi l'edge ?",
+      );
+      expect(question.failureOrNull, isA<UnsupportedCommandFailure>());
+      expect(phoneAction.executedCommands, hasLength(1));
+    });
   });
 }

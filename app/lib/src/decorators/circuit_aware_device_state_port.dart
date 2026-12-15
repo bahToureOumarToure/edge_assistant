@@ -6,18 +6,26 @@ import 'dart:async';
 import 'package:domain/domain.dart';
 
 /// Wraps a [DeviceStatePort] so [DeviceState.isCloudCircuitOpen] reflects the
-/// live state of `CircuitBreakerLlmPort` (enabling `RequestRouter` Rule 3).
+/// live state of `CircuitBreakerLlmPort` and [DeviceState.isCloudConfigured]
+/// reflects what the cloud proxy reported (enabling `RequestRouter` Rule 3).
 class CircuitAwareDeviceStatePort implements DeviceStatePort {
   /// Creates a [CircuitAwareDeviceStatePort].
   const new({
     required this._delegate,
     required this._isCircuitOpen,
     required this._circuitOpenChanges,
-  });
+    bool Function()? isCloudConfigured,
+    Stream<bool>? cloudConfiguredChanges,
+  }) : _isCloudConfigured = isCloudConfigured ?? _alwaysConfigured,
+       _cloudConfiguredChanges = cloudConfiguredChanges;
+
+  static bool _alwaysConfigured() => true;
 
   final DeviceStatePort _delegate;
   final bool Function() _isCircuitOpen;
   final Stream<bool> _circuitOpenChanges;
+  final bool Function() _isCloudConfigured;
+  final Stream<bool>? _cloudConfiguredChanges;
 
   @override
   Future<Result<DeviceState>> current() async {
@@ -33,6 +41,7 @@ class CircuitAwareDeviceStatePort implements DeviceStatePort {
     late final StreamController<DeviceState> controller;
     StreamSubscription<DeviceState>? stateSub;
     StreamSubscription<bool>? circuitSub;
+    StreamSubscription<bool>? configuredSub;
     DeviceState? latestDelegateState;
     DeviceState? lastEmitted;
 
@@ -55,7 +64,7 @@ class CircuitAwareDeviceStatePort implements DeviceStatePort {
           },
           onError: controller.addError,
         );
-        circuitSub = _circuitOpenChanges.listen((_) {
+        void onCloudStatusChanged(Object? _) {
           if (latestDelegateState != null) {
             emitMerged();
           } else {
@@ -68,11 +77,15 @@ class CircuitAwareDeviceStatePort implements DeviceStatePort {
               }),
             );
           }
-        });
+        }
+
+        circuitSub = _circuitOpenChanges.listen(onCloudStatusChanged);
+        configuredSub = _cloudConfiguredChanges?.listen(onCloudStatusChanged);
       },
       onCancel: () async {
         await stateSub?.cancel();
         await circuitSub?.cancel();
+        await configuredSub?.cancel();
       },
     );
 
@@ -81,5 +94,6 @@ class CircuitAwareDeviceStatePort implements DeviceStatePort {
 
   DeviceState _applyCircuitState(DeviceState base) => base.copyWith(
         isCloudCircuitOpen: base.isCloudCircuitOpen || _isCircuitOpen(),
+        isCloudConfigured: base.isCloudConfigured && _isCloudConfigured(),
       );
 }

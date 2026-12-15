@@ -80,10 +80,7 @@ final class TestModeRoutingHandler extends RoutingHandler {
     List<RoutingRule> evaluatedRules,
   ) {
     if (context.config.mode != AppMode.test) return null;
-    if (!context.deviceState.hasNetwork ||
-        context.deviceState.isCloudCircuitOpen) {
-      return null;
-    }
+    if (!context.deviceState.isCloudReachable) return null;
     return RouteDecision(
       target: RouteTarget.both,
       decisiveRule: RoutingRule.testMode,
@@ -93,7 +90,8 @@ final class TestModeRoutingHandler extends RoutingHandler {
   }
 }
 
-/// Rule 3: Offline or open cloud circuit breaker forces local execution.
+/// Rule 3: Offline, open circuit breaker or unconfigured cloud forces local
+/// execution.
 final class AvailabilityRoutingHandler extends RoutingHandler {
   /// Creates an [AvailabilityRoutingHandler].
   const new({super.next});
@@ -119,6 +117,14 @@ final class AvailabilityRoutingHandler extends RoutingHandler {
         target: RouteTarget.local,
         decisiveRule: RoutingRule.availability,
         reason: 'Cloud indisponible (disjoncteur ouvert) : repli local.',
+        evaluatedRules: evaluatedRules,
+      );
+    }
+    if (!context.deviceState.isCloudConfigured) {
+      return RouteDecision(
+        target: RouteTarget.local,
+        decisiveRule: RoutingRule.availability,
+        reason: 'Cloud non configuré sur le serveur : exécution locale.',
         evaluatedRules: evaluatedRules,
       );
     }

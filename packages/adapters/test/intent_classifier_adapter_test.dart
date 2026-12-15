@@ -161,5 +161,36 @@ void main() {
       expect(spokenEn?.command?.parameters['hour'], equals('6'));
       expect(spokenEn?.command?.parameters['minute'], equals('15'));
     });
+
+    test('weak verbs only yield a command for allowlisted app names',
+        () async {
+      const questions = [
+        'Montre-moi comment faire une pâte à crêpes',
+        'Affiche la recette du gâteau au chocolat',
+        'Show me how photosynthesis works',
+        'Run a quick summary of the news',
+      ];
+      for (final text in questions) {
+        final intent = (await adapter.classify(text)).valueOrNull;
+        expect(intent?.kind, equals(IntentKind.question), reason: text);
+        expect(intent?.command, isNull, reason: text);
+      }
+
+      final shown = (await adapter.classify('Affiche YouTube')).valueOrNull;
+      expect(shown?.command?.type, equals(CommandType.openApp));
+      expect(shown?.command?.parameters['appName'], equals('youtube'));
+    });
+
+    test('strong verbs keep unknown short app names as refusable commands',
+        () async {
+      final unknown = (await adapter.classify('Ouvre Instagram')).valueOrNull;
+      expect(unknown?.command?.type, equals(CommandType.openApp));
+      expect(unknown?.command?.parameters['appName'], equals('instagram'));
+
+      final search = (await adapter.classify(
+        'Lance une recherche sur les volcans actifs',
+      )).valueOrNull;
+      expect(search?.kind, equals(IntentKind.question));
+    });
   });
 }

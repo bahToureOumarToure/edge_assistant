@@ -19,6 +19,7 @@ import 'package:ui/src/l10n/generated/ea_localizations.dart';
 import 'package:ui/src/screens/settings_sheet.dart';
 import 'package:ui/src/screens/why_local_sheet.dart';
 import 'package:ui/src/state/assistant_controller.dart';
+import 'package:ui/src/state/ea_feedback.dart';
 import 'package:ui/src/state/ea_providers.dart';
 import 'package:ui/src/theme/ea_theme.dart';
 
@@ -501,7 +502,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen>
               Expanded(
                 child: EaStatusBadge(
                   kind: EaStatusKind.success,
-                  label: state.statusBanner!,
+                  label: state.statusBanner!.resolve(l10n),
                 ),
               ),
             ],
@@ -786,7 +787,10 @@ class _EntryBubble extends StatelessWidget {
               Expanded(
                 child: EaStatusBadge(
                   kind: EaStatusKind.error,
-                  label: entry.text,
+                  label: switch (entry.failure) {
+                    final Failure failure => localizeFailure(l10n, failure),
+                    null => entry.text,
+                  },
                 ),
               ),
             ],

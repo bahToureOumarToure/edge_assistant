@@ -232,10 +232,10 @@ class SettingsSheet extends ConsumerWidget {
                       ),
                     ],
                   ),
-                  if (settingsState.feedbackMessage != null) ...[
+                  if (settingsState.feedback != null) ...[
                     const SizedBox(height: EaSpace.s2),
                     Text(
-                      settingsState.feedbackMessage!,
+                      settingsState.feedback!.resolve(l10n),
                       style: textTheme.bodySmall?.copyWith(
                         color: colors.onSurfaceVariant,
                       ),

@@ -64,6 +64,45 @@ void main() {
       expect(m.totalMs, lessThan(100));
     });
 
+    test('records the routing rule decided by the router', () async {
+      final metrics = _SlowMetricsPort(delay: Duration.zero);
+      final metered = MeteredLlmPort(
+        delegate: FakeLlmPort(tokens: const ['OK']),
+        metricsPort: metrics,
+        deviceStatePort: FakeDeviceStatePort(),
+        configPort: FakeConfigPort(),
+      );
+      const params = GenerationParams(
+        maxTokens: 16,
+        contextSize: 2048,
+        threads: 4,
+      );
+
+      await metered
+          .generate(
+            const Prompt(
+              systemPrompt: 'Sys',
+              userMessage: 'Mode test',
+              routingRule: RoutingRule.testMode,
+            ),
+            params,
+            CancelToken(),
+          )
+          .drain<void>();
+      await metered
+          .generate(
+            const Prompt(systemPrompt: 'Sys', userMessage: 'Sans routeur'),
+            params,
+            CancelToken(),
+          )
+          .drain<void>();
+
+      expect(
+        metrics.recorded.map((m) => m.routingRule),
+        equals([RoutingRule.testMode, RoutingRule.defaultLocal]),
+      );
+    });
+
     test('Vision stopwatch excludes slow SQLite/outbox persistence I/O',
         () async {
       final vision = FakeVisionPort(

@@ -672,6 +672,108 @@ abstract class EaLocalizations {
   /// In fr, this message translates to:
   /// **'Série terminée : {count} mesures enregistrées.'**
   String benchmarkDone(int count);
+
+  /// No description provided for @feedbackSyncSkipped.
+  ///
+  /// In fr, this message translates to:
+  /// **'Synchronisation reportée : elle reprendra automatiquement sur Wi-Fi.'**
+  String get feedbackSyncSkipped;
+
+  /// No description provided for @feedbackSyncFailed.
+  ///
+  /// In fr, this message translates to:
+  /// **'Échec réseau : {count} mesure(s) en attente de nouvel essai.'**
+  String feedbackSyncFailed(int count);
+
+  /// No description provided for @feedbackSyncDone.
+  ///
+  /// In fr, this message translates to:
+  /// **'{count} mesure(s) synchronisée(s).'**
+  String feedbackSyncDone(int count);
+
+  /// No description provided for @settingsCsvSaved.
+  ///
+  /// In fr, this message translates to:
+  /// **'Export CSV prêt ({lines} lignes), copié et enregistré : {path}'**
+  String settingsCsvSaved(int lines, String path);
+
+  /// No description provided for @visionCloudUnavailableNote.
+  ///
+  /// In fr, this message translates to:
+  /// **'Comparaison cloud indisponible : la classification s'exécute sur le téléphone.'**
+  String get visionCloudUnavailableNote;
+
+  /// No description provided for @errorCancelled.
+  ///
+  /// In fr, this message translates to:
+  /// **'Action annulée.'**
+  String get errorCancelled;
+
+  /// No description provided for @errorNetwork.
+  ///
+  /// In fr, this message translates to:
+  /// **'Cloud injoignable pour le moment. Les réponses restent possibles en local.'**
+  String get errorNetwork;
+
+  /// No description provided for @errorModelNotReady.
+  ///
+  /// In fr, this message translates to:
+  /// **'Modèle pas encore prêt. Vérifiez que ses fichiers sont installés sur le téléphone.'**
+  String get errorModelNotReady;
+
+  /// No description provided for @errorInference.
+  ///
+  /// In fr, this message translates to:
+  /// **'Le moteur n'a pas pu terminer. Réessayez.'**
+  String get errorInference;
+
+  /// No description provided for @errorUnsupportedCommand.
+  ///
+  /// In fr, this message translates to:
+  /// **'Commande non disponible : cette application est hors liste blanche.'**
+  String get errorUnsupportedCommand;
+
+  /// No description provided for @errorPermission.
+  ///
+  /// In fr, this message translates to:
+  /// **'Autorisation refusée. Activez le micro ou la caméra dans les réglages Android.'**
+  String get errorPermission;
+
+  /// No description provided for @errorStorage.
+  ///
+  /// In fr, this message translates to:
+  /// **'Enregistrement local impossible. Libérez de l'espace puis réessayez.'**
+  String get errorStorage;
+
+  /// No description provided for @errorCircuitOpen.
+  ///
+  /// In fr, this message translates to:
+  /// **'Cloud momentanément indisponible : exécution locale.'**
+  String get errorCircuitOpen;
+
+  /// No description provided for @errorPrivacy.
+  ///
+  /// In fr, this message translates to:
+  /// **'Données personnelles détectées : la requête reste sur le téléphone.'**
+  String get errorPrivacy;
+
+  /// No description provided for @errorUnexpected.
+  ///
+  /// In fr, this message translates to:
+  /// **'Une erreur inattendue est survenue. Réessayez.'**
+  String get errorUnexpected;
+
+  /// No description provided for @visionUncertainNote.
+  ///
+  /// In fr, this message translates to:
+  /// **'Résultat incertain : l'objet ne fait peut-être pas partie des classes connues du modèle.'**
+  String get visionUncertainNote;
+
+  /// No description provided for @visionAlternativesLabel.
+  ///
+  /// In fr, this message translates to:
+  /// **'Autres possibilités : {labels}'**
+  String visionAlternativesLabel(String labels);
 }
 
 class _EaLocalizationsDelegate extends LocalizationsDelegate<EaLocalizations> {

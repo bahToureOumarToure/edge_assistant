@@ -107,7 +107,12 @@ abstract interface class VoskClient {
   Future<void> startWakeWord({double sampleRate = 16000.0});
 
   /// Stops continuous wake-word capture idempotently.
-  Future<void> stopWakeWord();
+  ///
+  /// With [keepAudioForCommand], the native side keeps the microphone open
+  /// for a short moment and buffers what it hears, so a command capture
+  /// started right after (the user keeps talking after "Hey ENIAD") reuses
+  /// the same recorder and loses no word.
+  Future<void> stopWakeWord({bool keepAudioForCommand = false});
 
   /// Releases native recognizer and model allocations.
   Future<void> dispose();
@@ -199,8 +204,10 @@ class MethodChannelVoskClient implements VoskClient {
       .invokeMethod<void>('startWakeWord', {'sampleRate': sampleRate});
 
   @override
-  Future<void> stopWakeWord() =>
-      _methodChannel.invokeMethod<void>('stopWakeWord');
+  Future<void> stopWakeWord({bool keepAudioForCommand = false}) =>
+      _methodChannel.invokeMethod<void>('stopWakeWord', {
+        'keepAudioForCommand': keepAudioForCommand,
+      });
 
   @override
   Future<void> dispose() => _methodChannel.invokeMethod<void>('dispose');

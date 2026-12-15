@@ -31,6 +31,7 @@ export 'package:domain/src/ports/speech_to_text_port.dart';
 export 'package:domain/src/ports/text_to_speech_port.dart';
 export 'package:domain/src/ports/vision_port.dart';
 export 'package:domain/src/ports/wake_word_port.dart';
+export 'package:domain/src/rules/phone_app_catalog.dart';
 export 'package:domain/src/rules/privacy_policy.dart';
 export 'package:domain/src/rules/routing_priority.dart';
 

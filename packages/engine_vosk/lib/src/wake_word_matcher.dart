@@ -22,7 +22,6 @@ class WakeWordMatcher {
     'eniarde',
     'eniat',
     'eniate',
-    'eniac',
     'heniad',
     'heniade',
     'iniad',
@@ -119,6 +118,29 @@ class WakeWordMatcher {
     }
 
     return null;
+  }
+
+  /// Removes a leading wake phrase ("Hey ENIAD", "ok assistant", ...) from
+  /// [transcript] and returns the rest, trimmed.
+  ///
+  /// Used when the microphone is handed over from wake-word monitoring to
+  /// command capture: the first words heard may still be the wake phrase.
+  /// Only the first two words are inspected (every wake phrase fits in two
+  /// words) and the shortest matching prefix is removed; a transcript
+  /// without leading wake phrase is returned unchanged.
+  String stripLeadingWakePhrase(String transcript) {
+    final words = transcript
+        .trim()
+        .split(_multiSpace)
+        .where((w) => w.isNotEmpty)
+        .toList();
+    final maxPrefix = words.length < 2 ? words.length : 2;
+    for (var k = 1; k <= maxPrefix; k++) {
+      if (match(words.take(k).join(' ')) != null) {
+        return words.skip(k).join(' ');
+      }
+    }
+    return words.join(' ');
   }
 
   String _normalize(String input) => _foldAccents(input.toLowerCase())

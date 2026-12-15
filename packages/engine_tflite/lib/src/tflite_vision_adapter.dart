@@ -115,7 +115,7 @@ class TfliteVisionAdapter implements VisionPort {
   Future<Result<ImageLabel>> classify(ImageBytes image) async {
     if (image.bytes.isEmpty) {
       return const Err(
-        ValidationFailure(message: 'Image bytes must not be empty.'),
+        ValidationFailure(message: "L'image est vide."),
       );
     }
     if (!_isLoaded) {
@@ -148,6 +148,13 @@ class TfliteVisionAdapter implements VisionPort {
           modelName: output.modelName.trim().isEmpty
               ? modelName
               : output.modelName.trim(),
+          alternatives: [
+            for (final candidate in output.alternatives)
+              ImageLabelCandidate(
+                label: candidate.label,
+                confidence: candidate.confidence,
+              ),
+          ],
         ),
       );
     } on MissingPluginException catch (error) {

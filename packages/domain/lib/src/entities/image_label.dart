@@ -47,6 +47,33 @@ class ImageBytes {
       'ImageBytes(length: ${bytes.length}, mimeType: $mimeType)';
 }
 
+/// Runner-up label proposed by the classifier next to the top result.
+@immutable
+class ImageLabelCandidate {
+  /// Creates an [ImageLabelCandidate].
+  const new({required this.label, required this.confidence});
+
+  /// Human-readable class name.
+  final String label;
+
+  /// Probability in `[0, 1]`.
+  final double confidence;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ImageLabelCandidate &&
+          other.label == label &&
+          other.confidence == confidence);
+
+  @override
+  int get hashCode => Object.hash(label, confidence);
+
+  @override
+  String toString() =>
+      'ImageLabelCandidate(label: "$label", confidence: $confidence)';
+}
+
 /// Top classification result returned by `VisionPort.classify`.
 @immutable
 class ImageLabel {
@@ -58,7 +85,14 @@ class ImageLabel {
     required this.latencyMs,
     required this.modelName,
     this.serverDurationMs,
+    this.alternatives = const [],
   });
+
+  /// Confidence under which the top label is presented as a guess.
+  ///
+  /// EfficientNet-Lite0 still returns one of its 1000 ImageNet classes for
+  /// an object it was never trained on, usually below this probability.
+  static const double uncertainConfidenceThreshold = 0.4;
 
   /// Predicted class label.
   final String label;
@@ -78,6 +112,12 @@ class ImageLabel {
   /// Optional server compute time reported by the cloud vision endpoint.
   final int? serverDurationMs;
 
+  /// Runner-up labels in decreasing confidence, possibly empty.
+  final List<ImageLabelCandidate> alternatives;
+
+  /// Whether [confidence] is too low to present [label] as a fact.
+  bool get isUncertain => confidence < uncertainConfidenceThreshold;
+
   /// Returns a copy with overridden fields.
   ImageLabel copyWith({
     String? label,
@@ -86,6 +126,7 @@ class ImageLabel {
     int? latencyMs,
     String? modelName,
     int? serverDurationMs,
+    List<ImageLabelCandidate>? alternatives,
   }) =>
       ImageLabel(
         label: label ?? this.label,
@@ -94,6 +135,7 @@ class ImageLabel {
         latencyMs: latencyMs ?? this.latencyMs,
         modelName: modelName ?? this.modelName,
         serverDurationMs: serverDurationMs ?? this.serverDurationMs,
+        alternatives: alternatives ?? this.alternatives,
       );
 
   @override
@@ -105,7 +147,8 @@ class ImageLabel {
           other.provenance == provenance &&
           other.latencyMs == latencyMs &&
           other.modelName == modelName &&
-          other.serverDurationMs == serverDurationMs);
+          other.serverDurationMs == serverDurationMs &&
+          _listEquals(other.alternatives, alternatives));
 
   @override
   int get hashCode => Object.hash(
@@ -115,6 +158,7 @@ class ImageLabel {
         latencyMs,
         modelName,
         serverDurationMs,
+        Object.hashAll(alternatives),
       );
 
   @override
@@ -124,6 +168,15 @@ class ImageLabel {
 }
 
 bool _bytesEqual(Uint8List a, Uint8List b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+bool _listEquals(List<ImageLabelCandidate> a, List<ImageLabelCandidate> b) {
   if (identical(a, b)) return true;
   if (a.length != b.length) return false;
   for (var i = 0; i < a.length; i++) {

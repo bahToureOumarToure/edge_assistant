@@ -53,6 +53,10 @@ class SentenceSplitter {
           if (_isDigit(text.codeUnitAt(i + 1))) {
             continue;
           }
+          if (_isListMarker(text.substring(start, i))) {
+            // "1. Premier point." stays one sentence instead of "1.".
+            continue;
+          }
         }
       }
 
@@ -74,4 +78,12 @@ class SentenceSplitter {
   }
 
   bool _isDigit(int unit) => unit >= 0x30 && unit <= 0x39;
+
+  /// Whether [prefix] holds only the one or two digits of a list item.
+  bool _isListMarker(String prefix) {
+    final digits = prefix.trim();
+    return digits.isNotEmpty &&
+        digits.length <= 2 &&
+        digits.codeUnits.every(_isDigit);
+  }
 }

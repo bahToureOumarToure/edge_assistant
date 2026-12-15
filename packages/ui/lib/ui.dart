@@ -21,6 +21,7 @@ export 'package:ui/src/screens/settings_sheet.dart';
 export 'package:ui/src/screens/vision_screen.dart';
 export 'package:ui/src/screens/why_local_sheet.dart';
 export 'package:ui/src/state/assistant_controller.dart';
+export 'package:ui/src/state/ea_feedback.dart';
 export 'package:ui/src/state/ea_providers.dart';
 export 'package:ui/src/state/settings_controller.dart';
 export 'package:ui/src/state/vision_controller.dart';

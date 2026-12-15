@@ -127,6 +127,7 @@ class CachedLlmPort implements LlmPort {
         '${provenance.name}|$model|$quant|'
         '${params.maxTokens}|${params.contextSize}|'
         '${params.temperature.toStringAsFixed(2)}|'
+        '${params.repeatPenalty.toStringAsFixed(2)}|'
         '${prompt.systemPrompt}\u0000${prompt.userMessage}';
     final bytes = utf8.encode(payload);
     final h1 = _fnv1a32(bytes, 0x811c9dc5);

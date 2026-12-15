@@ -18,6 +18,7 @@ class VoskWakeWordAdapter implements WakeWordPort {
     bool Function(String path)? modelDirectoryChecker,
     WakeWordMatcher? matcher,
     this.cooldown = const Duration(milliseconds: 1500),
+    this.handOffWindow = const Duration(seconds: 3),
     DateTime Function()? now,
   }) : _modelPathResolver =
            modelPathResolver ?? MethodChannelVoskClient.resolveDefaultModelPath,
@@ -40,6 +41,11 @@ class VoskWakeWordAdapter implements WakeWordPort {
   /// Minimum interval between emitted wake events for consecutive partials.
   final Duration cooldown;
 
+  /// When [stop] follows a wake event within this window, the microphone is
+  /// handed over to the command capture instead of being released, so the
+  /// words said right after the wake phrase are not lost.
+  final Duration handOffWindow;
+
   final StreamController<Result<WakeEvent>> _controller =
       StreamController<Result<WakeEvent>>.broadcast();
 
@@ -48,6 +54,7 @@ class VoskWakeWordAdapter implements WakeWordPort {
   bool _isModelInitialized = false;
   bool _isActive = false;
   DateTime? _lastTriggeredAt;
+  DateTime? _handOffEligibleSince;
 
   static DateTime _defaultNow() => DateTime.now().toUtc();
 
@@ -102,6 +109,7 @@ class VoskWakeWordAdapter implements WakeWordPort {
           return;
         }
         _lastTriggeredAt = currentTime;
+        _handOffEligibleSince = currentTime;
         if (!_controller.isClosed) {
           _controller.add(
             Success(
@@ -180,6 +188,12 @@ class VoskWakeWordAdapter implements WakeWordPort {
 
   @override
   Future<Result<void>> stop() async {
+    final eligibleSince = _handOffEligibleSince;
+    _handOffEligibleSince = null;
+    final keepAudio =
+        _isActive &&
+        eligibleSince != null &&
+        _now().toUtc().difference(eligibleSince) <= handOffWindow;
     _isActive = false;
     final sub = _subscription;
     _subscription = null;
@@ -187,7 +201,7 @@ class VoskWakeWordAdapter implements WakeWordPort {
       unawaited(sub.cancel());
     }
     try {
-      await _client.stopWakeWord();
+      await _client.stopWakeWord(keepAudioForCommand: keepAudio);
       return const Success(null);
     } on PlatformException catch (error) {
       return Err(_mapPlatformException(error));

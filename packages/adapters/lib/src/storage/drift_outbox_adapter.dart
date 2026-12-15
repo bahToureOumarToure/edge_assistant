@@ -21,7 +21,7 @@ class DriftOutboxAdapter implements OutboxPort {
   }) async {
     if (limit <= 0) {
       return const Err(
-        ValidationFailure(message: 'Batch limit must be positive.'),
+        ValidationFailure(message: 'La taille de lot doit être positive.'),
       );
     }
 

@@ -108,6 +108,37 @@ void main() {
       expect(circuitDecision.reason, contains('disjoncteur'));
     });
 
+    test('rule 3: unconfigured cloud keeps test mode and hot device local',
+        () async {
+      for (final mode in AppMode.values) {
+        final router = RequestRouter(
+          privacyPolicy: const PrivacyPolicy(),
+          configPort: FakeConfigPort(initialConfig: Config(mode: mode)),
+          deviceStatePort: FakeDeviceStatePort(
+            initialState: const DeviceState(
+              network: NetworkType.wifi,
+              thermal: ThermalState.hot,
+              freeRamMb: 2048,
+              isCloudConfigured: false,
+            ),
+          ),
+        );
+
+        final decision = (await router.route(
+          utterance("C'est quoi l'edge computing ?"),
+        ))
+            .valueOrNull!;
+
+        expect(decision.target, equals(RouteTarget.local), reason: '$mode');
+        expect(
+          decision.decisiveRule,
+          equals(RoutingRule.availability),
+          reason: '$mode',
+        );
+        expect(decision.reason, contains('non configuré'));
+      }
+    });
+
     test('rule 4: warm or hot device offloads to cloud when online', () async {
       final router = RequestRouter(
         privacyPolicy: const PrivacyPolicy(),

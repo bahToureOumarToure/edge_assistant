@@ -231,3 +231,28 @@ test("supports non-streaming JSON upstream and never leaks server secret on upst
   const errText = await errRes.text();
   assert.ok(!errText.includes(SECRET_ENV.CLOUD_LLM_API_KEY!));
 });
+
+test("probe reports configuration without calling the upstream LLM", async () => {
+  let upstreamCalls = 0;
+  const fetchImpl = (async () => {
+    upstreamCalls++;
+    return new Response("{}", { status: 200 });
+  }) as typeof fetch;
+
+  const configuredRes = await handleLlmProxyRequest(makeReq({ probe: true }), {
+    env: SECRET_ENV,
+    fetchFn: fetchImpl,
+  });
+  assert.equal(configuredRes.status, 200);
+  assert.deepEqual(await configuredRes.json(), { configured: true });
+
+  const unconfiguredRes = await handleLlmProxyRequest(
+    makeReq({ probe: true }),
+    { env: {}, fetchFn: fetchImpl },
+  );
+  assert.equal(unconfiguredRes.status, 200);
+  const body = await unconfiguredRes.json();
+  assert.deepEqual(body, { configured: false });
+  assert.equal(JSON.stringify(body).includes("super-secret"), false);
+  assert.equal(upstreamCalls, 0);
+});

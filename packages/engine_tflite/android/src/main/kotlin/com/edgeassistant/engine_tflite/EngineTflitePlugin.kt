@@ -31,6 +31,9 @@ class EngineTflitePlugin : FlutterPlugin, MethodCallHandler {
 
     companion object {
         const val METHOD_CHANNEL = "com.edgeassistant.engine_tflite/methods"
+
+        /** Number of ranked labels returned: the top result plus runners-up. */
+        private const val TOP_K = 3
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -195,6 +198,7 @@ class EngineTflitePlugin : FlutterPlugin, MethodCallHandler {
             }
 
             var decodedBitmap: Bitmap? = null
+            var croppedBitmap: Bitmap? = null
             var scaledBitmap: Bitmap? = null
             try {
                 decodedBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
@@ -209,12 +213,15 @@ class EngineTflitePlugin : FlutterPlugin, MethodCallHandler {
                     return@execute
                 }
 
+                // EfficientNet was trained on centre crops: squashing a 4:3 photo
+                // into 224x224 distorts shapes and lowers the top-1 accuracy.
+                croppedBitmap = centerSquare(decodedBitmap)
                 scaledBitmap = if (
-                    decodedBitmap.width == inputWidth && decodedBitmap.height == inputHeight
+                    croppedBitmap.width == inputWidth && croppedBitmap.height == inputHeight
                 ) {
-                    decodedBitmap
+                    croppedBitmap
                 } else {
-                    Bitmap.createScaledBitmap(decodedBitmap, inputWidth, inputHeight, true)
+                    Bitmap.createScaledBitmap(croppedBitmap, inputWidth, inputHeight, true)
                 }
 
                 val pixelCount = inputWidth * inputHeight
@@ -227,24 +234,25 @@ class EngineTflitePlugin : FlutterPlugin, MethodCallHandler {
                 val latencyMs = max(0L, SystemClock.elapsedRealtime() - startMs).toInt()
 
                 val probs = ensureProbabilities(scores)
-                var bestIndex = 0
-                var bestScore = -Float.MAX_VALUE
-                for (i in probs.indices) {
-                    if (probs[i] > bestScore) {
-                        bestScore = probs[i]
-                        bestIndex = i
-                    }
+                val ranked = probs.indices
+                    .sortedByDescending { probs[it] }
+                    .take(TOP_K)
+                val bestIndex = ranked.firstOrNull() ?: 0
+                val resolvedLabel = displayLabel(bestIndex)
+                val clampedConfidence = clampProbability(probs.getOrElse(bestIndex) { 0f })
+                val alternatives = ranked.drop(1).map { index ->
+                    hashMapOf<String, Any>(
+                        "label" to displayLabel(index),
+                        "confidence" to clampProbability(probs[index]),
+                    )
                 }
-
-                val resolvedLabel = labels.getOrNull(bestIndex)?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: "classe_$bestIndex"
-                val clampedConfidence = min(1.0, max(0.0, bestScore.toDouble()))
 
                 mainHandler.post {
                     result.success(
                         hashMapOf(
                             "label" to resolvedLabel,
                             "confidence" to clampedConfidence,
+                            "alternatives" to alternatives,
                             "latencyMs" to latencyMs,
                             "modelName" to (modelName?.takeIf { it.isNotBlank() } ?: "EfficientNet-Lite0-int8"),
                         ),
@@ -259,8 +267,11 @@ class EngineTflitePlugin : FlutterPlugin, MethodCallHandler {
                     )
                 }
             } finally {
-                if (scaledBitmap != null && scaledBitmap !== decodedBitmap && !scaledBitmap.isRecycled) {
+                if (scaledBitmap != null && scaledBitmap !== croppedBitmap && !scaledBitmap.isRecycled) {
                     scaledBitmap.recycle()
+                }
+                if (croppedBitmap != null && croppedBitmap !== decodedBitmap && !croppedBitmap.isRecycled) {
+                    croppedBitmap.recycle()
                 }
                 if (decodedBitmap != null && !decodedBitmap.isRecycled) {
                     decodedBitmap.recycle()
@@ -268,6 +279,28 @@ class EngineTflitePlugin : FlutterPlugin, MethodCallHandler {
             }
         }
     }
+
+    /** Returns the largest centred square of [bitmap], or [bitmap] itself. */
+    private fun centerSquare(bitmap: Bitmap): Bitmap {
+        val side = min(bitmap.width, bitmap.height)
+        if (bitmap.width == bitmap.height) return bitmap
+        val left = (bitmap.width - side) / 2
+        val top = (bitmap.height - side) / 2
+        return Bitmap.createBitmap(bitmap, left, top, side, side)
+    }
+
+    /**
+     * Turns a raw ImageNet entry such as "golden_retriever" or
+     * "tabby, tabby cat" into "golden retriever" / "tabby".
+     */
+    private fun displayLabel(index: Int): String {
+        val raw = labels.getOrNull(index)?.trim().orEmpty()
+        val cleaned = raw.substringBefore(',').replace('_', ' ').trim()
+        return cleaned.ifEmpty { "classe_$index" }
+    }
+
+    private fun clampProbability(value: Float): Double =
+        min(1.0, max(0.0, value.toDouble()))
 
     private fun packInputBuffer(pixels: IntArray): ByteBuffer {
         val channelSize = pixels.size * 3

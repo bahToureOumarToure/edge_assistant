@@ -30,6 +30,7 @@ class _InMemoryLlamaCppBackend implements LlamaCppBackend {
   int? lastThreads;
   int? lastContextSize;
   int? lastNumGpuLayers;
+  double? lastRepeatPenalty;
   final Set<int> _cancelled = {};
 
   @override
@@ -46,12 +47,14 @@ class _InMemoryLlamaCppBackend implements LlamaCppBackend {
     required int numGpuLayers,
     required double temperature,
     required LlamaRawChunkCallback onChunk,
+    double repeatPenalty = 1.0,
     void Function(String log)? logger,
   }) async {
     startCount++;
     lastThreads = threads;
     lastContextSize = contextSize;
     lastNumGpuLayers = numGpuLayers;
+    lastRepeatPenalty = repeatPenalty;
 
     if (throwOnStart) {
       throw StateError('Simulated FFI crash');
@@ -190,6 +193,23 @@ void main() {
       expect(payload['enable_thinking'], isFalse);
       final kwargs = payload['chat_template_kwargs'] as Map<String, dynamic>;
       expect(kwargs['enable_thinking'], isFalse);
+      expect(req.penaltyRepeat, equals(1.0));
+    });
+
+    test('buildInferenceRequest forwards the repeat penalty', () {
+      final req = FllamaCppBackend.buildInferenceRequest(
+        modelPath: '/tmp/qwen.gguf',
+        systemPrompt: 'Système',
+        userMessage: 'Bonjour',
+        maxTokens: 64,
+        contextSize: 2048,
+        threads: 3,
+        numGpuLayers: 0,
+        temperature: 0,
+        repeatPenalty: 1.1,
+      );
+
+      expect(req.penaltyRepeat, closeTo(1.1, 1e-9));
     });
 
     test('mapCallbackToChunk converts FllamaError fields cleanly', () {
@@ -282,6 +302,30 @@ void main() {
       expect(results.last.failureOrNull, isA<CancelledFailure>());
       await Future<void>.delayed(const Duration(milliseconds: 5));
       expect(backend.cancelledRequestIds, isNotEmpty);
+    });
+
+    test('generate forwards the repeat penalty to the backend', () async {
+      final backend = _InMemoryLlamaCppBackend(chunks: const ['ok']);
+      final adapter = LlamaCppLlmAdapter(
+        modelPathResolver: () async => '/data/app/model.gguf',
+        preloadParamsResolver: _defaultPreloadParams,
+        backend: backend,
+      );
+
+      await adapter
+          .generate(
+            const Prompt(systemPrompt: 'sys', userMessage: 'user'),
+            const GenerationParams(
+              maxTokens: 16,
+              contextSize: 1024,
+              threads: 4,
+              repeatPenalty: 1.1,
+            ),
+            CancelToken(),
+          )
+          .drain<void>();
+
+      expect(backend.lastRepeatPenalty, closeTo(1.1, 1e-9));
     });
 
     test('maps backend errors and thrown exceptions to typed Failure',

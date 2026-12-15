@@ -7,7 +7,13 @@ import 'package:domain/domain.dart';
 /// Offline deterministic [IntentClassifierPort] running before any LLM call.
 class RuleBasedIntentClassifierAdapter implements IntentClassifierPort {
   /// Creates a [RuleBasedIntentClassifierAdapter].
-  const new();
+  ///
+  /// [catalog] is the same allowlist the phone action adapter enforces, so
+  /// "is this a command?" and "may this command run?" never disagree.
+  const new({PhoneAppCatalog catalog = const PhoneAppCatalog()})
+    : _catalog = catalog;
+
+  final PhoneAppCatalog _catalog;
 
   static final RegExp _multiSpace = RegExp(r'\s+');
   static final RegExp _trailingPunct = RegExp(r'[.!?]+$');
@@ -42,12 +48,33 @@ class RuleBasedIntentClassifierAdapter implements IntentClassifierPort {
     r'l application|l appli|application|appli|app)$',
   );
   static final RegExp _openAppPattern = RegExp(
-    '^(?:ouvre|ouvres|ouvrir|lance|lances|lancer|demarre|demarres|demarrer|'
+    '^(ouvre|ouvres|ouvrir|lance|lances|lancer|demarre|demarres|demarrer|'
     'execute|executes|executer|affiche|affiches|afficher|montre|montres|'
     'montrer|va sur|va dans|aller sur|aller dans|accede a|acceder a|passe sur|'
     'bascule sur|basculer sur|open|launch|start|run|show|go to|switch to|'
     r'take me to|pull up|bring up)\s+(.+)$',
   );
+
+  /// Verbs that unambiguously ask to launch something. Weaker verbs such as
+  /// "montre", "affiche", "show" or "run" also start ordinary questions
+  /// ("montre-moi comment faire une pâte"), so they only yield a command when
+  /// the target resolves against the allowlist catalogue.
+  static const Set<String> _strongOpenVerbs = {
+    'ouvre',
+    'ouvres',
+    'ouvrir',
+    'lance',
+    'lances',
+    'lancer',
+    'demarre',
+    'demarres',
+    'demarrer',
+    'open',
+    'launch',
+  };
+
+  /// Longest app name (in words) accepted without an allowlist match.
+  static const int _maxUnresolvedAppNameWords = 3;
   static final RegExp _alarmKeywordPattern = RegExp(
     r'\b(?:alarme|alarmes|alarm|alarms|reveil|reveils|reveille|reveiller|'
     r'sonnerie|wake me|wake up)\b',
@@ -329,10 +356,19 @@ class RuleBasedIntentClassifierAdapter implements IntentClassifierPort {
   String? _extractExplicitOpenApp(String commandText) {
     if (commandText.isEmpty) return null;
     final openMatch = _openAppPattern.firstMatch(commandText);
-    if (openMatch != null) {
-      final appName = _cleanAppName(openMatch.group(1) ?? '');
-      if (appName.isNotEmpty) return appName;
-    }
+    if (openMatch == null) return null;
+    final appName = _cleanAppName(openMatch.group(2) ?? '');
+    if (appName.isEmpty) return null;
+
+    final isStrongVerb = _strongOpenVerbs.contains(openMatch.group(1));
+    final isShortName =
+        appName.split(' ').length <= _maxUnresolvedAppNameWords;
+    final isAllowlisted = _catalog.resolve(appName) != null;
+    // Strong verb: always a command so an unknown short app name gets the
+    // clear "not allowlisted" answer. Weak verb: only when the target is a
+    // short allowlisted app name, otherwise it is a question for the LLM.
+    if (isStrongVerb && (isAllowlisted || isShortName)) return appName;
+    if (!isStrongVerb && isAllowlisted && isShortName) return appName;
     return null;
   }
 

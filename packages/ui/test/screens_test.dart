@@ -17,6 +17,7 @@ void main() {
     FakeWakeWordPort? wakeWord,
     FakePhoneActionPort? phoneAction,
     FakeOutboxPort? outbox,
+    Future<int> Function()? runPublisher,
   }) {
     final effectiveOutbox = outbox ?? FakeOutboxPort();
     final metrics = FakeMetricsPort(outbox: effectiveOutbox);
@@ -50,6 +51,7 @@ void main() {
         demoDeviceStateUpdaterProvider.overrideWithValue((next) async {
           deviceState.emit(next);
         }),
+        benchmarkRunPublisherProvider.overrideWithValue(runPublisher),
       ],
       child: MaterialApp(
         theme: eaTheme(),
@@ -197,6 +199,49 @@ void main() {
       expect(find.text('92\u202F%'), findsOneWidget);
     });
 
+    testWidgets('VisionScreen flags an uncertain label and its alternatives',
+        (tester) async {
+      await tester.pumpWidget(
+        buildScope(
+          localLlm: FakeLlmPort(),
+          cloudLlm: FakeLlmPort(),
+          deviceState: FakeDeviceStatePort(),
+          config: FakeConfigPort(
+            initialConfig: const Config(reduceMotion: true),
+          ),
+          localVision: FakeVisionPort(
+            defaultLabel: const ImageLabel(
+              label: 'tabby',
+              confidence: 0.31,
+              provenance: Provenance.local,
+              latencyMs: 40,
+              modelName: 'EfficientNet-Lite0-int8',
+              alternatives: [
+                ImageLabelCandidate(label: 'tiger cat', confidence: 0.22),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(find.text('Vision'));
+      await tester.pump();
+      await tester.tap(find.text('Classifier une photo'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('tabby'), findsOneWidget);
+      expect(
+        find.textContaining('Résultat incertain'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Autres possibilités : tiger cat (22\u202F%)'),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('SettingsSheet toggles test mode, reduces motion & syncs',
         (tester) async {
       final outbox = FakeOutboxPort();
@@ -216,6 +261,7 @@ void main() {
         routingRule: RoutingRule.defaultLocal,
       );
       outbox.enqueue(m);
+      var publishCalls = 0;
 
       await tester.pumpWidget(
         buildScope(
@@ -226,6 +272,10 @@ void main() {
             initialConfig: const Config(reduceMotion: true),
           ),
           outbox: outbox,
+          runPublisher: () async {
+            publishCalls++;
+            return 1;
+          },
         ),
       );
       await tester.pump();
@@ -253,6 +303,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('1 mesure(s) synchronisée(s).'), findsOneWidget);
+      // Benchmark runs follow the measurements so the back-office shows them.
+      expect(publishCalls, equals(1));
     });
 
     testWidgets('Hands-free WakeWordPort triggers VoicePipeline & Settings '

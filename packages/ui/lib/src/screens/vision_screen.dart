@@ -15,6 +15,7 @@ import 'package:ui/src/components/ea_pill_button.dart';
 import 'package:ui/src/components/ea_status_strip.dart';
 import 'package:ui/src/l10n/generated/ea_localizations.dart';
 import 'package:ui/src/screens/settings_sheet.dart';
+import 'package:ui/src/state/ea_feedback.dart';
 import 'package:ui/src/state/ea_providers.dart';
 import 'package:ui/src/state/vision_controller.dart';
 import 'package:ui/src/theme/ea_formatters.dart';
@@ -38,6 +39,9 @@ class VisionScreen extends ConsumerWidget {
     final pendingSync = ref.watch(pendingOutboxCountProvider);
     final hasNativePicker = ref.watch(visionImagePickerProvider) != null;
     final isDemoVision = ref.watch(isDemoVisionPortProvider);
+    // No cloud vision port wired in this build: never offer a switch that
+    // would silently do nothing.
+    final hasCloudVision = ref.watch(cloudVisionPortProvider) != null;
     final isOffline = deviceState.network == NetworkType.offline;
 
     return EaHaloBackground(
@@ -125,7 +129,7 @@ class VisionScreen extends ConsumerWidget {
                       children: [
                         EaIllustration(
                           asset: EaIllustrationAsset.erreur,
-                          title: state.failure!.message,
+                          title: localizeFailure(l10n, state.failure!),
                           size: EaSize.illustrationS,
                         ),
                       ],
@@ -146,25 +150,38 @@ class VisionScreen extends ConsumerWidget {
               ],
             );
 
-            final cloudSwitchCard = EaGlassCard(
-              padding: const EdgeInsets.symmetric(
-                horizontal: EaSpace.s4,
-                vertical: EaSpace.s2,
-              ),
-              child: SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(
-                  l10n.visionPreferCloudLabel,
-                  style: textTheme.bodyMedium,
-                ),
-                value: !isOffline && state.preferCloud,
-                onChanged: isOffline
-                    ? null
-                    : (val) => controller.setPreferCloud(
-                          value: val,
-                        ),
-              ),
-            );
+            final Widget cloudSwitchCard = hasCloudVision
+                ? EaGlassCard(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: EaSpace.s4,
+                      vertical: EaSpace.s2,
+                    ),
+                    child: SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        l10n.visionPreferCloudLabel,
+                        style: textTheme.bodyMedium,
+                      ),
+                      value: !isOffline && state.preferCloud,
+                      onChanged: isOffline
+                          ? null
+                          : (val) => controller.setPreferCloud(
+                                value: val,
+                              ),
+                    ),
+                  )
+                : EaGlassCard(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: EaSpace.s4,
+                      vertical: EaSpace.s3,
+                    ),
+                    child: Text(
+                      l10n.visionCloudUnavailableNote,
+                      style: textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  );
 
             final actionButtons = Wrap(
               spacing: EaSpace.s2,
@@ -311,6 +328,9 @@ class VisionScreen extends ConsumerWidget {
   }
 }
 
+String _describeCandidate(ImageLabelCandidate candidate) =>
+    '${candidate.label} (${EaFormatters.formatPercent(candidate.confidence)})';
+
 class _VisionResultCard extends StatelessWidget {
   const new({
     required this.label,
@@ -409,6 +429,24 @@ class _VisionResultCard extends StatelessWidget {
               ],
             ),
           ),
+          if (label.isUncertain) ...[
+            const SizedBox(height: EaSpace.s3),
+            Text(
+              l10n.visionUncertainNote,
+              style: textTheme.bodyMedium?.copyWith(color: ea.warning),
+            ),
+          ],
+          if (label.alternatives.isNotEmpty) ...[
+            const SizedBox(height: EaSpace.s2),
+            Text(
+              l10n.visionAlternativesLabel(
+                label.alternatives.map(_describeCandidate).join(', '),
+              ),
+              style: textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+          ],
           const SizedBox(height: EaSpace.s3),
           Text(
             '${l10n.visionModelLabel} · ${label.modelName}',

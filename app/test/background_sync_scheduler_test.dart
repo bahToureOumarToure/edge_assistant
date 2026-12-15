@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math';
 
 import 'package:adapters/adapters.dart';
@@ -46,6 +47,26 @@ class _RecordingWorkmanagerGateway implements WorkmanagerGateway {
   Future<void> cancelByUniqueName(String uniqueName) async {
     log.add('cancel:$uniqueName');
   }
+}
+
+class _RecordingTableGateway implements SupabaseTableGateway {
+  new({this.fail = false});
+
+  final bool fail;
+  final List<String> tables = [];
+
+  @override
+  Future<void> upsertIgnoreDuplicates({
+    required String table,
+    required List<Map<String, Object?>> rows,
+    required String onConflict,
+  }) async {
+    if (fail) throw const SocketException('hors ligne');
+    tables.add(table);
+  }
+
+  @override
+  Future<void> close() async {}
 }
 
 void main() {
@@ -162,4 +183,81 @@ void main() {
       }
     },
   );
+
+  test('publishTerminalBenchmarkRuns publishes finished runs once', () async {
+    final db = EdgeAssistantDatabase.forTesting();
+    final runStore = DriftBenchmarkRunStore(db);
+    final gateway = _RecordingTableGateway();
+    final adapter = SupabaseMeasurementStoreAdapter(gateway: gateway);
+
+    try {
+      final t0 = DateTime.utc(2026, 12, 15, 9);
+      await runStore.saveRun(
+        BenchmarkRun(
+          id: UuidV7.generate(now: () => t0, random: Random(3)),
+          startedAt: t0,
+          completedAt: t0.add(const Duration(minutes: 2)),
+          status: BenchmarkRunStatus.completed,
+          totalQuestions: 3,
+          completedQuestions: 3,
+        ),
+      );
+
+      // Never publish while a series is still running.
+      await runStore.setBenchmarkRunning(running: true);
+      final whileRunning = await publishTerminalBenchmarkRuns(
+        runStore: runStore,
+        adapter: adapter,
+      );
+      expect(whileRunning.published, equals(0));
+      expect(gateway.tables, isEmpty);
+
+      await runStore.setBenchmarkRunning(running: false);
+      final first = await publishTerminalBenchmarkRuns(
+        runStore: runStore,
+        adapter: adapter,
+      );
+      expect(first.published, equals(1));
+      expect(first.hadFailure, isFalse);
+      expect(gateway.tables, equals(['benchmark_runs']));
+
+      final second = await publishTerminalBenchmarkRuns(
+        runStore: runStore,
+        adapter: adapter,
+      );
+      expect(second.published, equals(0));
+    } finally {
+      await db.close();
+    }
+  });
+
+  test('publishTerminalBenchmarkRuns reports a failed upload', () async {
+    final db = EdgeAssistantDatabase.forTesting();
+    final runStore = DriftBenchmarkRunStore(db);
+
+    try {
+      final t0 = DateTime.utc(2026, 12, 15, 10);
+      await runStore.saveRun(
+        BenchmarkRun(
+          id: UuidV7.generate(now: () => t0, random: Random(4)),
+          startedAt: t0,
+          status: BenchmarkRunStatus.cancelled,
+          totalQuestions: 3,
+        ),
+      );
+
+      final result = await publishTerminalBenchmarkRuns(
+        runStore: runStore,
+        adapter: SupabaseMeasurementStoreAdapter(
+          gateway: _RecordingTableGateway(fail: true),
+        ),
+      );
+
+      expect(result.published, equals(0));
+      expect(result.hadFailure, isTrue);
+      expect((await runStore.unsyncedTerminalRuns()).valueOrNull, hasLength(1));
+    } finally {
+      await db.close();
+    }
+  });
 }

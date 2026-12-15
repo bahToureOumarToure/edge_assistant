@@ -45,6 +45,7 @@ class DeviceState {
     required this.thermal,
     required this.freeRamMb,
     this.isCloudCircuitOpen = false,
+    this.isCloudConfigured = true,
   });
 
   /// Active network connectivity.
@@ -59,8 +60,19 @@ class DeviceState {
   /// Whether the cloud circuit breaker is currently open.
   final bool isCloudCircuitOpen;
 
+  /// Whether a cloud backend is configured server-side.
+  ///
+  /// `false` once the proxy reported that no cloud LLM is configured: the
+  /// router then keeps requests local without any network round trip.
+  final bool isCloudConfigured;
+
   /// Whether any network transport is available.
   bool get hasNetwork => network != NetworkType.offline;
+
+  /// Whether a cloud request can be attempted right now: network present,
+  /// circuit closed and a cloud backend configured.
+  bool get isCloudReachable =>
+      hasNetwork && !isCloudCircuitOpen && isCloudConfigured;
 
   /// Whether the device is warm or hot.
   bool get isWarmOrHot =>
@@ -72,12 +84,14 @@ class DeviceState {
     ThermalState? thermal,
     int? freeRamMb,
     bool? isCloudCircuitOpen,
+    bool? isCloudConfigured,
   }) =>
       DeviceState(
         network: network ?? this.network,
         thermal: thermal ?? this.thermal,
         freeRamMb: freeRamMb ?? this.freeRamMb,
         isCloudCircuitOpen: isCloudCircuitOpen ?? this.isCloudCircuitOpen,
+        isCloudConfigured: isCloudConfigured ?? this.isCloudConfigured,
       );
 
   @override
@@ -87,14 +101,22 @@ class DeviceState {
           other.network == network &&
           other.thermal == thermal &&
           other.freeRamMb == freeRamMb &&
-          other.isCloudCircuitOpen == isCloudCircuitOpen);
+          other.isCloudCircuitOpen == isCloudCircuitOpen &&
+          other.isCloudConfigured == isCloudConfigured);
 
   @override
   int get hashCode =>
-      Object.hash(network, thermal, freeRamMb, isCloudCircuitOpen);
+      Object.hash(
+        network,
+        thermal,
+        freeRamMb,
+        isCloudCircuitOpen,
+        isCloudConfigured,
+      );
 
   @override
   String toString() =>
       'DeviceState(network: $network, thermal: $thermal, '
-      'freeRamMb: $freeRamMb, isCloudCircuitOpen: $isCloudCircuitOpen)';
+      'freeRamMb: $freeRamMb, isCloudCircuitOpen: $isCloudCircuitOpen, '
+      'isCloudConfigured: $isCloudConfigured)';
 }

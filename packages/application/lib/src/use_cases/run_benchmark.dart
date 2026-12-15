@@ -3,6 +3,7 @@ library;
 
 import 'dart:convert';
 
+import 'package:application/src/use_cases/generation_defaults.dart';
 import 'package:domain/domain.dart';
 
 /// Summary returned after completing or cancelling a benchmark series.
@@ -36,9 +37,7 @@ class RunBenchmark {
     required this._deviceStatePort,
     required this._metricsPort,
     this._cloudLlm,
-    this._systemPrompt =
-        'Tu es un assistant. Réponds en français, '
-        'de manière claire et concise.',
+    this._systemPrompt = defaultAssistantSystemPrompt,
     UuidV7 Function()? idGenerator,
     DateTime Function()? now,
   }) : _idGenerator = idGenerator ?? UuidV7.generate,
@@ -72,7 +71,9 @@ class RunBenchmark {
     final suite = questions ?? defaultQuestions;
     if (suite.isEmpty) {
       return const Err(
-        ValidationFailure(message: 'Benchmark question list cannot be empty.'),
+        ValidationFailure(
+          message: 'Le jeu de questions de la série test est vide.',
+        ),
       );
     }
 
@@ -86,7 +87,7 @@ class RunBenchmark {
     if (stateResult case Err<DeviceState>(:final failure)) {
       return Err(failure);
     }
-    final deviceState = (stateResult as Success<DeviceState>).value;
+    var deviceState = (stateResult as Success<DeviceState>).value;
 
     final runId = _idGenerator();
     var run = BenchmarkRun(
@@ -98,12 +99,7 @@ class RunBenchmark {
 
     final measurements = <Measurement>[];
     final failures = <Failure>[];
-    final params = GenerationParams(
-      maxTokens: config.llmMaxTokens,
-      contextSize: config.llmContextSize,
-      threads: config.llmThreads,
-      numGpuLayers: config.llmNumGpuLayers,
-    );
+    final params = generationParamsFromConfig(config);
 
     var completedCount = 0;
     var cancelled = false;
@@ -112,6 +108,14 @@ class RunBenchmark {
       if (effectiveToken.isCancelled) {
         cancelled = true;
         break;
+      }
+
+      // Refresh per question: thermal state, network and cloud availability
+      // drift during a series and every measurement must carry its own.
+      if (await _deviceStatePort.current() case Success<DeviceState>(
+        :final value,
+      )) {
+        deviceState = value;
       }
 
       final privacy = _privacyPolicy.evaluate(question);
@@ -155,8 +159,7 @@ class RunBenchmark {
       final canRunCloud =
           !privacy.isSensitive &&
           cloudPort != null &&
-          deviceState.hasNetwork &&
-          !deviceState.isCloudCircuitOpen &&
+          deviceState.isCloudReachable &&
           !effectiveToken.isCancelled;
 
       if (canRunCloud) {

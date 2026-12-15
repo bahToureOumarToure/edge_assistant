@@ -310,4 +310,63 @@ class EaLocalizationsFr extends EaLocalizations {
   String benchmarkDone(int count) {
     return 'Série terminée : $count mesures enregistrées.';
   }
+
+  @override
+  String get feedbackSyncSkipped => 'Synchronisation reportée : elle reprendra automatiquement sur Wi-Fi.';
+
+  @override
+  String feedbackSyncFailed(int count) {
+    return 'Échec réseau : $count mesure(s) en attente de nouvel essai.';
+  }
+
+  @override
+  String feedbackSyncDone(int count) {
+    return '$count mesure(s) synchronisée(s).';
+  }
+
+  @override
+  String settingsCsvSaved(int lines, String path) {
+    return 'Export CSV prêt ($lines lignes), copié et enregistré : $path';
+  }
+
+  @override
+  String get visionCloudUnavailableNote => 'Comparaison cloud indisponible : la classification s\'exécute sur le téléphone.';
+
+  @override
+  String get errorCancelled => 'Action annulée.';
+
+  @override
+  String get errorNetwork => 'Cloud injoignable pour le moment. Les réponses restent possibles en local.';
+
+  @override
+  String get errorModelNotReady => 'Modèle pas encore prêt. Vérifiez que ses fichiers sont installés sur le téléphone.';
+
+  @override
+  String get errorInference => 'Le moteur n\'a pas pu terminer. Réessayez.';
+
+  @override
+  String get errorUnsupportedCommand => 'Commande non disponible : cette application est hors liste blanche.';
+
+  @override
+  String get errorPermission => 'Autorisation refusée. Activez le micro ou la caméra dans les réglages Android.';
+
+  @override
+  String get errorStorage => 'Enregistrement local impossible. Libérez de l\'espace puis réessayez.';
+
+  @override
+  String get errorCircuitOpen => 'Cloud momentanément indisponible : exécution locale.';
+
+  @override
+  String get errorPrivacy => 'Données personnelles détectées : la requête reste sur le téléphone.';
+
+  @override
+  String get errorUnexpected => 'Une erreur inattendue est survenue. Réessayez.';
+
+  @override
+  String get visionUncertainNote => 'Résultat incertain : l\'objet ne fait peut-être pas partie des classes connues du modèle.';
+
+  @override
+  String visionAlternativesLabel(String labels) {
+    return 'Autres possibilités : $labels';
+  }
 }

@@ -421,4 +421,104 @@ void main() {
       expect(jsonEvents.single.valueOrNull?.serverDurationMs, equals(51));
     });
   });
+
+  group('CloudLlmAdapter unconfigured proxy', () {
+    const prompt = Prompt(systemPrompt: 'sys', userMessage: 'Ping');
+    const params = GenerationParams(
+      maxTokens: 32,
+      contextSize: 512,
+      threads: 2,
+    );
+
+    CloudHttpStreamResponse jsonResponse(
+      int statusCode,
+      Map<String, Object?> body,
+    ) =>
+        CloudHttpStreamResponse(
+          statusCode: statusCode,
+          headers: const {'content-type': 'application/json'},
+          bodyStream: Stream.value(utf8.encode(jsonEncode(body))),
+          abort: () {},
+        );
+
+    test('503 cloud_llm_unconfigured disables further cloud requests',
+        () async {
+      final transport = _FakeCloudHttpTransport(
+        onPost: (_) async =>
+            jsonResponse(503, {'error': 'cloud_llm_unconfigured'}),
+      );
+      final adapter = CloudLlmAdapter(
+        config: validConfig,
+        initiallyLoaded: true,
+        transport: transport,
+      );
+      final changes = <bool>[];
+      final sub = adapter.configuredChanges.listen(changes.add);
+
+      final first =
+          await adapter.generate(prompt, params, CancelToken()).toList();
+      expect(first.single.failureOrNull, isA<ModelNotReadyFailure>());
+      expect(adapter.isConfigured, isFalse);
+      expect(adapter.isLoaded, isFalse);
+
+      final second =
+          await adapter.generate(prompt, params, CancelToken()).toList();
+      expect(second.single.failureOrNull, isA<ModelNotReadyFailure>());
+      expect(transport.requests, hasLength(1));
+
+      await pumpEventQueue();
+      expect(changes, equals([false]));
+      await sub.cancel();
+    });
+
+    test('preload probe marks the cloud unconfigured without an LLM call',
+        () async {
+      final transport = _FakeCloudHttpTransport(
+        onPost: (_) async =>
+            jsonResponse(503, {'error': 'cloud_llm_unconfigured'}),
+      );
+      final adapter = CloudLlmAdapter(
+        config: validConfig,
+        transport: transport,
+        probeOnPreload: true,
+      );
+
+      final res = await adapter.preload();
+
+      expect(res.failureOrNull, isA<ModelNotReadyFailure>());
+      expect(adapter.isConfigured, isFalse);
+      final sent = transport.requests.single.bodyBytes;
+      final body = jsonDecode(utf8.decode(sent));
+      expect(body, equals({'probe': true}));
+    });
+
+    test('probe answered by an older proxy keeps the cloud available',
+        () async {
+      final adapter = CloudLlmAdapter(
+        config: validConfig,
+        transport: _FakeCloudHttpTransport(
+          onPost: (_) async =>
+              jsonResponse(400, {'error': 'empty_user_message'}),
+        ),
+        probeOnPreload: true,
+      );
+
+      expect((await adapter.preload()).isSuccess, isTrue);
+      expect(adapter.isConfigured, isTrue);
+      expect(adapter.isLoaded, isTrue);
+    });
+
+    test('probe network error keeps the cloud available', () async {
+      final adapter = CloudLlmAdapter(
+        config: validConfig,
+        transport: _FakeCloudHttpTransport(
+          onPost: (_) async => throw const SocketException('offline'),
+        ),
+        probeOnPreload: true,
+      );
+
+      expect((await adapter.preload()).isSuccess, isTrue);
+      expect(adapter.isConfigured, isTrue);
+    });
+  });
 }

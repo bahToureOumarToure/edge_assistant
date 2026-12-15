@@ -30,7 +30,7 @@ class ClassifyImage {
   }) async {
     if (image.bytes.isEmpty) {
       return const Err(
-        ValidationFailure(message: 'Image bytes cannot be empty.'),
+        ValidationFailure(message: "L'image est vide."),
       );
     }
 

@@ -222,6 +222,7 @@ Future<ProviderScope> buildLocalEnginesEdgeAssistantScope({
           ? CloudLlmAdapter(
               config: effectiveCloudConfig,
               transport: cloudTransportOverride,
+              probeOnPreload: true,
             )
           : null);
 
@@ -235,6 +236,12 @@ Future<ProviderScope> buildLocalEnginesEdgeAssistantScope({
           delegate: baseDeviceState,
           isCircuitOpen: () => circuitBreaker.isOpen,
           circuitOpenChanges: circuitBreaker.openChanges,
+          isCloudConfigured: rawCloud is CloudLlmAdapter
+              ? () => rawCloud.isConfigured
+              : null,
+          cloudConfiguredChanges: rawCloud is CloudLlmAdapter
+              ? rawCloud.configuredChanges
+              : null,
         );
 
   final cachedLlm = CachedLlmPort(
@@ -352,6 +359,17 @@ Future<ProviderScope> buildLocalEnginesEdgeAssistantScope({
       metricsRecordedByPortDecoratorProvider.overrideWithValue(true),
       initialLastSyncAtProvider.overrideWithValue(runStore.readLastSyncAt),
       lastSyncRecorderProvider.overrideWithValue(runStore.writeLastSyncAt),
+      benchmarkRunPublisherProvider.overrideWithValue(
+        remoteStore is SupabaseMeasurementStoreAdapter
+            ? () async {
+                final publication = await publishTerminalBenchmarkRuns(
+                  runStore: runStore,
+                  adapter: remoteStore,
+                );
+                return publication.published;
+              }
+            : null,
+      ),
       benchmarkLifecycleHookProvider.overrideWithValue(
         BenchmarkLifecycleHook(
           onStarted: () async {
