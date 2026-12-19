@@ -153,5 +153,5 @@ Chaque port dispose d'une suite de contrats exécutée à la fois sur son faux a
 
 ## Auteurs
 
-**Oumar Bah Touré**, Software & AI Engineer : [Portfolio](https://www.bahoumartoure.com) · [LinkedIn](https://www.linkedin.com/in/bahoumartoure) · [GitHub](https://github.com/omarbahtoure)<br>
+**Oumar Bah Touré**, Software & AI Engineer : [Portfolio](https://bahoumartoure.vercel.app) · [LinkedIn](https://www.linkedin.com/in/bahoumartoure) · [GitHub](https://github.com/omarbahtoure)<br>
 **Hortice Adognibo**
