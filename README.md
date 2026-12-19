@@ -1,8 +1,8 @@
-# Edge Assistant : assistant IA embarqué, 100 % hors ligne
+# Edge AI : assistant IA embarqué, 100 % hors ligne
 
 **Edge Computing & IA.** Un assistant vocal Android qui comprend le français, exécute des actions sur le téléphone, répond avec un LLM local et reconnaît des images, sans réseau et sans qu'aucune donnée personnelle ne quitte l'appareil.
 
-Projet académique (PFM) de 3e année Génie Informatique, ENIAD Berkane, module *Interconnexion et Sécurité des Réseaux*, 2026-2027. Réalisé par **Oumar Bah Touré** et **Hortice Adognibo**.
+Projet académique (PFM), cycle ingénieur Génie Informatique (GINF 3), ENIAD Berkane, module *Interconnexion et Sécurité des Réseaux*, 2026-2027. Réalisé par **Oumar Bah Touré** et **Hortice Adognibo**.
 
 ![AI & Edge Computing](docs/media/title.webp)
 
